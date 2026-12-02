@@ -102,12 +102,25 @@ def ecart_reference(ecart, texte):
     return ("-" if ecart < 0 else "+") + texte + " face à la clim à 18 °C", "inverse"
 
 
+def temperature_actuelle(df, colonne):
+    """Dernière température plausible (entre 0 et 50 °C) de la colonne, et son heure."""
+    serie = pd.to_numeric(df[colonne], errors="coerce")
+    serie = serie[(serie >= 0) & (serie <= 50)]
+    if serie.empty:
+        return None, None
+    return serie.iloc[-1], df.loc[serie.index[-1], "heure"]
+
+
 def indicateurs(df, bilan):
     derniere = df.iloc[-1]
     if bilan:
         ref = bilan.get("reference", {})
         budget = bilan["budget_confort"]
-        c = st.columns(4)
+        valeur, heure = temperature_actuelle(df, "t_reelle")
+        c = st.columns(5)
+        c[0].metric("Température actuelle", fmt(valeur, " °C"),
+                    help="Température de la pièce à %s." % heure if heure else None)
+        c = c[1:]
 
         # Électricité : gain_kwh_pct = (référence - assistant) / référence, positif = économie
         gain = bilan.get("gain_kwh_pct") or 0
@@ -119,18 +132,10 @@ def indicateurs(df, bilan):
         c[0].metric("Électricité consommée", fmt(bilan["kwh"], " kWh", 2), delta=delta, delta_color=couleur,
                     help="Clim réglée à 18 °C de 7 h à 19 h, sur la même journée : %s." % fmt(ref.get("kwh"), " kWh", 2))
 
-        # Budget de confort : minutes-personne d'inconfort face à la limite du budget
-        limite = budget["limite_minutes_personne"]
-        if budget["respecte"]:
-            delta, couleur = "respecté", "normal"
-        elif limite and bilan["minutes_personne_inconfort"] >= 2 * limite:
-            delta, couleur = "dépassé, %d fois la limite" % (bilan["minutes_personne_inconfort"] // limite), "inverse"
-        else:
-            delta, couleur = "dépassé de %d min" % (bilan["minutes_personne_inconfort"] - limite), "inverse"
-        c[1].metric("Budget de confort", "%d / %d min" % (bilan["minutes_personne_inconfort"], limite),
-                    delta=delta, delta_color=couleur,
-                    help="Chaque minute d'inconfort compte une fois par personne présente : "
-                         "10 min trop chaudes avec 3 personnes = 30. La limite est de %d." % limite)
+        # Confort de la journée : budget de confort respecté ou non, sans le chiffre
+        c[1].metric("Confort de la journée", "Tenu ✅" if budget["respecte"] else "Insuffisant ❌",
+                    help="Le confort est tenu si chaque personne prévue a subi en moyenne moins de "
+                         "7,5 minutes d'inconfort sur la journée.")
 
         # Temps hors confort : minutes où quelqu'un est là et la pièce hors de 23-26 °C
         delta, couleur = None, "off"
@@ -148,12 +153,14 @@ def indicateurs(df, bilan):
                     "%d sur %d" % (bilan["plaintes_sans_effet"], bilan["plaintes"]) if bilan["plaintes"] else "aucune plainte",
                     help="Plaintes restées sans réponse de l'assistant et sans action dans le bon sens sous 15 minutes.")
     else:
+        valeur, heure = temperature_actuelle(df, "t_piece")
         c = st.columns(4)
-        c[0].metric("Heure simulée", derniere["heure"])
-        c[1].metric("Pièce (sonde)", fmt(derniere["t_piece"], " °C"))
-        c[2].metric("Clim", fmt(derniere["consigne"], " °C") if derniere["marche"] else "arrêtée")
-        c[3].metric("kWh depuis minuit", fmt(derniere["kwh_cumules"], decimales=2))
-        st.caption("Simulation en cours : le bilan face à la référence s'affichera à la fin du run.")
+        c[0].metric("Température actuelle", fmt(valeur, " °C"),
+                    help="Dernière mesure de la pièce, à %s." % heure if heure else "Aucune mesure pour l'instant.")
+        c[1].metric("Heure", derniere["heure"])
+        c[2].metric("Clim", "réglée à %s" % fmt(derniere["consigne"], " °C") if derniere["marche"] else "arrêtée")
+        c[3].metric("Électricité consommée", fmt(derniere["kwh_cumules"], " kWh", 2), help="Depuis minuit.")
+        st.caption("Journée en cours : le bilan s'affichera à la fin de la journée.")
 
 
 def periodes(df, masque):
@@ -201,25 +208,19 @@ def courbes(df, verite):
     presence = pd.to_numeric(df["presence_reelle" if verite else "occupants_detectes"], errors="coerce").fillna(0) > 0
     for debut, fin in periodes(df, presence):
         fig.add_vrect(x0=debut, x1=fin, fillcolor="gray", opacity=0.10, line_width=0, layer="below")
-    legende(fig, "Présence (réelle)" if verite else "Présence (détectée)", "rgba(128,128,128,0.35)")
+    legende(fig, "Quelqu'un dans la pièce", "rgba(128,128,128,0.35)")
 
     # Clim en marche : fine bande bleue en bas du graphique
     for debut, fin in periodes(df, df["marche"] == 1):
         fig.add_vrect(x0=debut, x1=fin, y0=0, y1=0.03, fillcolor="#1f77b4", opacity=0.7, line_width=0)
     legende(fig, "Clim en marche", "#1f77b4")
 
-    # Température : réelle + sonde en pointillé à la fin, sonde seule pendant le run
-    if verite:
-        principale = "t_reelle"
-        fig.add_trace(go.Scatter(x=df["t"], y=df["t_reelle"], name="Température réelle",
-                                 line=dict(color="#d62728", width=2)))
-        fig.add_trace(go.Scatter(x=df["t"], y=df["t_piece"], name="Sonde pièce",
-                                 line=dict(color="#1f77b4", width=1, dash="dot")))
-    else:
-        principale = "t_piece"
-        fig.add_trace(go.Scatter(x=df["t"], y=df["t_piece"], name="Sonde pièce",
-                                 line=dict(color="#1f77b4", width=2)))
-    fig.add_trace(go.Scatter(x=df["t"], y=df["consigne"].where(df["marche"] == 1), name="Consigne (clim en marche)",
+    # Une seule température : réelle à la fin du run, sonde pendant
+    principale = "t_reelle" if verite else "t_piece"
+    fig.add_trace(go.Scatter(x=df["t"], y=df[principale], name="Température de la pièce",
+                             line=dict(color="#d62728", width=2)))
+    fig.add_trace(go.Scatter(x=df["t"], y=df["consigne"].where(df["marche"] == 1),
+                             name="Température demandée à la clim",
                              line=dict(color="#ff7f0e", shape="hv", width=2)))
 
     etoiles_messages(fig, df, principale)
@@ -652,7 +653,8 @@ def vue_globale(choix, voir_conversation):
     if d is None:
         return
     df, verite, bilan = d
-    st.subheader("%s · %s" % (choix, "journée terminée" if bilan else "en cours, %s" % df.iloc[-1]["heure"]))
+    st.subheader("%s · %s" % (choix.replace("_", " ").capitalize(),
+                              "journée terminée" if bilan else "en cours, %s" % df.iloc[-1]["heure"]))
     indicateurs(df, bilan)
     if voir_conversation:
         gauche, droite = st.columns([3, 1.3])
@@ -701,14 +703,12 @@ def vue_tableau_de_bord():
     with st.sidebar:
         st.title("❄️ COOL RUNNER")
         disponibles = scenarios()
-        choix = st.selectbox("Scénario", disponibles) if disponibles else None
-        direct = st.toggle("Rafraîchir en direct", value=True)
-        periode = st.slider("Toutes les (s)", 1, 10, 2, disabled=not direct)
+        choix = st.selectbox("Journée", disponibles,
+                             format_func=lambda nom: nom.replace("_", " ").capitalize()) if disponibles else None
         voir_conversation = st.toggle("Afficher la conversation", value=True)
-        st.caption("Résultats lus dans `%s`" % RESULTATS)
 
-    # Chaque onglet se rafraîchit seul : l'onglet ouvert reste ouvert pendant le direct.
-    rafraichi = st.fragment(run_every=periode if direct else None)
+    # Chaque onglet se rafraîchit seul toutes les 2 s : l'onglet ouvert reste ouvert pendant le direct.
+    rafraichi = st.fragment(run_every=2)
 
     (onglet_global, onglet_temperatures, onglet_clim, onglet_occupants, onglet_confort, onglet_evenements,
      onglet_llm, onglet_comparer) = st.tabs([

@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Salle WinLab – Plan 3D</title>
+<style>
+:root{--bg:#dfe3e8;--fg:#111;--bt:rgba(255,255,255,.92);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15181c;--fg:#eee;--bt:rgba(40,44,50,.92)}}
+:root[data-theme="dark"]{--bg:#15181c;--fg:#eee;--bt:rgba(40,44,50,.92)}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;overflow:hidden}
+canvas{display:block;position:fixed;inset:0}
+#ui{position:fixed;left:8px;right:8px;bottom:calc(10px + env(safe-area-inset-bottom,0px));display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+button{background:var(--bt);color:var(--fg);border:1px solid rgba(128,128,128,.4);border-radius:10px;padding:10px 12px;font-size:14px}
+#t{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));left:10px;font-size:13px;opacity:.8}
+</style></head><body>
+<div id="t">Salle WinLab – modèle 3D (glisser = tourner, pincer = zoom)</div>
+<div id="ui">
+<button onclick="V(0)">Vue d'ensemble</button><button onclick="V(1)">Dessus</button><button onclick="V(2)">Immersive</button><button onclick="ceil.visible=!ceil.visible">Plafond</button>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const R=new THREE.WebGLRenderer({antialias:true});R.setSize(innerWidth,innerHeight);R.setPixelRatio(Math.min(devicePixelRatio,2));
+R.shadowMap.enabled=true;R.outputEncoding=THREE.sRGBEncoding;document.body.appendChild(R.domElement);
+const S=new THREE.Scene();S.background=null;R.setClearColor(0x000000,0);
+const C=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,.05,100);
+const O=new THREE.OrbitControls(C,R.domElement);O.enableDamping=true;O.maxPolarAngle=Math.PI*.98;
+function V(i){const p=[[9,7,10,0,1,0],[0,15,.1,0,0,0],[0,1.4,2.2,0,1.4,-3]][i];C.position.set(p[0],p[1],p[2]);O.target.set(p[3],p[4],p[5]);O.minDistance=i==2?.01:1;O.update()}
+V(0);
+S.add(new THREE.HemisphereLight(0xffffff,0xb8a58a,.75));
+const D=new THREE.DirectionalLight(0xffffff,.55);D.position.set(4,8,5);D.castShadow=true;D.shadow.mapSize.set(2048,2048);
+Object.assign(D.shadow.camera,{left:-8,right:8,top:8,bottom:-8});S.add(D);
+const M=(c,r=.7,e)=>new THREE.MeshStandardMaterial({color:c,roughness:r,emissive:e||0,emissiveIntensity:e?1:0});
+function B(w,h,d,c,x,y,z,o={}){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),o.m||M(c,o.r));m.position.set(x,y,z);m.castShadow=!o.ns;m.receiveShadow=true;(o.g||S).add(m);return m}
+function tex(w,h,f,rep){const c=document.createElement('canvas');c.width=w;c.height=h;f(c.getContext('2d'),w,h);const t=new THREE.CanvasTexture(c);t.encoding=THREE.sRGBEncoding;if(rep){t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(rep[0],rep[1])}t.anisotropy=8;return t}
+const W=12,L=9,H=2.8; // x∈[-6,6] z∈[-4.5,4.5]
+// Sol parquet
+const fl=tex(512,512,(g,w,h)=>{for(let i=0;i<8;i++){for(let j=0;j<2;j++){const k=180+Math.random()*25;g.fillStyle=`rgb(${k+25},${k},${k-45})`;g.fillRect(j*256+(i%2)*90-90,i*64,256,62)}}g.fillStyle='rgba(0,0,0,.18)';for(let i=0;i<8;i++)g.fillRect(0,i*64,w,2)},[6,4.5]);
+const f=new THREE.Mesh(new THREE.PlaneGeometry(W,L),new THREE.MeshStandardMaterial({map:fl,roughness:.5}));f.rotation.x=-Math.PI/2;f.receiveShadow=true;S.add(f);
+// Murs
+const wm=M(0xeee8cf,.95);
+function wall(w,x,z,ry){const m=new THREE.Mesh(new THREE.PlaneGeometry(w,H),wm);m.position.set(x,H/2,z);m.rotation.y=ry;m.receiveShadow=true;S.add(m)}
+wall(W,0,-L/2,0);wall(W,0,L/2,Math.PI);wall(L,-W/2,0,Math.PI/2);wall(L,W/2,0,-Math.PI/2);
+// Plafond
+const ceil=new THREE.Group();S.add(ceil);
+const ct=tex(256,256,(g,w,h)=>{g.fillStyle='#f4f4f2';g.fillRect(0,0,w,h);g.strokeStyle='#c9c9c4';g.lineWidth=3;g.strokeRect(0,0,w,h)},[W/.6,L/.6]);
+const cp=new THREE.Mesh(new THREE.PlaneGeometry(W,L),new THREE.MeshStandardMaterial({map:ct,roughness:1}));cp.rotation.x=Math.PI/2;cp.position.y=H;ceil.add(cp);
+[[-4.5,-3],[3.5,-3.2],[0,2.5]].forEach(([x,z])=>{B(1.2,.04,.6,0,x,H-.02,z,{m:M(0xffffff,.3,0xffffff),ns:1,g:ceil});const l=new THREE.PointLight(0xfff6e5,.35,9);l.position.set(x,H-.3,z);ceil.add(l)});
+B(.45,.2,.4,0x1c1c1c,0.5,H-.45,-.3,{g:ceil});B(.05,.4,.05,0x888888,.5,H-.2,-.3,{g:ceil});
+
+// Mur écran sombre
+B(5,H,.05,0x2b2e31,-3.5,H/2,-L/2+.03,{ns:1});
+const st=tex(1024,576,(g,w,h)=>{g.fillStyle='#d9ddd6';g.fillRect(0,0,w,h);g.fillStyle='#38423d';g.font='bold 56px sans-serif';g.textAlign='center';g.fillText('Sprint code n°2',w/2,150);
+g.fillStyle='#9fe3c8';g.font='bold 230px monospace';g.fillText('1:41:04',w/2,370);g.fillStyle='#38423d';g.font='28px sans-serif';g.fillText('Enquête : préparer et répéter la démo',w/2,480)});
+const sc=new THREE.Mesh(new THREE.PlaneGeometry(3.2,1.8),new THREE.MeshBasicMaterial({map:st}));sc.position.set(-3.6,1.6,-L/2+.07);S.add(sc);
+// Roll-ups
+function ru(x,z,ry,t){B(.85,2,.04,0xf4f4f0,x,1.05,z,{g:S}).rotation.y=ry;const m=new THREE.Mesh(new THREE.PlaneGeometry(.75,1.8),new THREE.MeshBasicMaterial({map:tex(256,512,(g,w,h)=>{g.fillStyle='#fff';g.fillRect(0,0,w,h);g.fillStyle='#f2c200';g.fillRect(0,0,w,70);g.fillStyle='#222';g.font='bold 30px sans-serif';g.fillText(t,16,48);g.fillStyle='#bbb';for(let i=0;i<9;i++)g.fillRect(20,120+i*40,200,10)})}));m.position.set(x+Math.sin(ry)*.03,1.05,z+Math.cos(ry)*.03);m.rotation.y=ry;S.add(m)}
+ru(-5.5,-4.0,.25,'CCCA·BTP');ru(-1.6,-4.0,0,'WinLab');
+// Porte, fenêtre, paperboard
+B(1.0,2.1,.08,0x24262a,-.2,1.05,-L/2+.04,{ns:1});B(.25,.18,.02,0x1f9d55,-.2,2.3,-L/2+.06,{m:M(0x1f9d55,.4,0x1f9d55),ns:1});
+B(1.1,1.1,.06,0x2a2a2a,-2.2,1.5,-L/2+.03,{ns:1});B(.95,.95,.07,0x7aa07a,-2.2,1.5,-L/2+.05,{ns:1});
+B(.9,1.2,.05,0xf8f8f8,1.2,1.5,-L/2+.2);B(.06,1.9,.06,0x777777,.7,.95,-L/2+.2);B(.06,1.9,.06,0x777777,1.7,.95,-L/2+.2);
+// Cloison vitrée (fond droite)
+for(let i=0;i<=5;i++)B(.08,2.4,.1,0x1a1a1a,2.6+i*.65,1.2,-L/2+1.0);
+B(3.3,.08,.1,0x1a1a1a,4.25,2.4,-L/2+1.0);B(3.3,.08,.1,0x1a1a1a,4.25,.02,-L/2+1.0);
+for(let i=0;i<5;i++){const g=new THREE.Mesh(new THREE.PlaneGeometry(.6,2.3),new THREE.MeshStandardMaterial({color:0xcfe6e0,transparent:true,opacity:.55,roughness:.2,side:2}));g.position.set(2.92+i*.65,1.2,-L/2+1.0);S.add(g)}
+// Fenêtres + posters mur droit
+[[-1.2],[2.0]].forEach(([z])=>{B(.06,1.1,1.1,0x1a1a1a,W/2-.03,1.5,z,{ns:1});B(.07,.95,.95,0x8fb58a,W/2-.04,1.5,z,{ns:1})});
+const pst=tex(256,320,(g,w,h)=>{g.fillStyle='#f3f6f8';g.fillRect(0,0,w,h);g.fillStyle='#4ea3c9';for(let i=0;i<8;i++)g.fillRect(20+(i%3)*75,30+Math.floor(i/3)*85,60,60)});
+[[-2.6],[0.6]].forEach(([z])=>{const p=new THREE.Mesh(new THREE.PlaneGeometry(.9,1.1),new THREE.MeshBasicMaterial({map:pst}));p.position.set(W/2-.02,1.5,z);p.rotation.y=-Math.PI/2;S.add(p)});
+B(.06,2.3,1.6,0x2a56a8,W/2-.03,1.15,3.4,{ns:1});
+// Mobilier
+function chair(x,z,ry,c=0x1d1d1f){const g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=ry;S.add(g);
+B(.46,.05,.46,c,0,.46,0,{g});B(.44,.45,.05,c,0,.74,-.22,{g});[[-.2,-.2],[.2,-.2],[-.2,.2],[.2,.2]].forEach(([a,b])=>B(.025,.46,.025,0x222222,a,.23,b,{g,ns:1}))}
+function table(x,z,w,d,ry=0){const g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=ry;S.add(g);
+B(w,.04,d,0xe6cfa8,0,.74,0,{g,r:.5});[-1,1].forEach(s=>{B(.06,.72,d*.8,0xdddddd,s*(w/2-.3),.36,0,{g});B(.06,.04,d*.9,0xcccccc,s*(w/2-.3),.02,0,{g})})}
+function laptop(x,z,ry,y=.76){const g=new THREE.Group();g.position.set(x,y,z);g.rotation.y=ry;S.add(g);B(.32,.015,.22,0xb4b6b9,0,0,0,{g});const s=B(.32,.21,.01,0xa8aaad,0,.1,-.11,{g});s.rotation.x=-.25}
+function person(x,z,ry,sh,pt,seated){const g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=ry;S.add(g);const sk=0xc08a63;
+if(seated){B(.34,.14,.5,pt,0,.52,.05,{g});[-.09,.09].forEach(s=>B(.12,.46,.12,pt,s,.25,.3,{g}));B(.36,.55,.2,sh,0,.88,-.05,{g})}
+else{[-.09,.09].forEach(s=>B(.14,.88,.14,pt,s,.44,0,{g}));B(.4,.62,.22,sh,0,1.2,0,{g})}
+const y=seated?1.32:1.68;const h=new THREE.Mesh(new THREE.SphereGeometry(.11,16,12),M(sk));h.position.set(0,y,seated?-.05:0);h.castShadow=true;g.add(h);
+const hr=new THREE.Mesh(new THREE.SphereGeometry(.115,16,12,0,6.3,0,1.4),M(0x1a1410));hr.position.copy(h.position);hr.position.y+=.02;g.add(hr)}
+function pack(x,z,ry){B(.3,.45,.18,0x1a1a1a,x,.23,z,{g:S}).rotation.y=ry}
+// Table A (gauche, sous l'écran)
+table(-4.2,-2.3,2.6,1.0,-.12);laptop(-4.6,-2.3,.1);laptop(-3.7,-2.25,.2);
+person(-4.9,-1.55,Math.PI,0xf2f2f0,0x6b6a68,true);chair(-4.9,-1.65,Math.PI,0x222);
+person(-3.6,-1.6,Math.PI,0x7b1e2a,0x222,true);chair(-3.6,-1.7,Math.PI,0x222);
+person(-2.3,-2.2,Math.PI/2*1.1,0x7a7a74,0x1c1c1c,true);chair(-2.5,-2.2,Math.PI/2*1.1,0x222);
+chair(-5.3,.2,.6);chair(-1.8,-.1,.3,0x7ac143);
+// Table B (centre) + personne debout
+table(0.3,-1.2,2.2,1.1,.12);laptop(-.3,-1.1,3.3);laptop(.9,-1.4,.2);
+person(-.9,-.6,0,0x121a2e,0x12121a,false);chair(1.3,-.5,-1.2);pack(-1.4,-.2,.3);
+person(1.5,-1.2,-1.6,0x1a1a1a,0x1a1a1a,true);chair(2.1,-1.2,-1.5);
+chair(-1.0,-.0,1.2);chair(-1.6,.9,.5);pack(-1.5,1.2,.4);
+// Rangée de chaises devant la cloison
+[2.8,3.55,4.3,5.05].forEach(x=>chair(x,-2.6,0));pack(5.6,-2.4,.5);
+// Table C (droite) + debout
+table(4.9,1.3,2.6,1.0,.05);laptop(4.2,1.3,-1.6);laptop(4.9,1.2,-1.6);laptop(5.4,1.3,-1.6);
+chair(3.6,.9,-1.6);chair(3.6,2.1,-1.3);chair(5.5,2.1,3);chair(4.4,2.2,3.2,0x7ac143);chair(5.7,3.3,2.6,0x7ac143);
+person(5.3,3.4,-.2,0xe8ece8,0xb09a74,false);
+person(1.9,-3.2,0,0x1a1a1a,0x333,false);
+const pk=B(.35,.5,.2,0x2c3e6b,5.0,.25,2.8);
+// ===== CLIMATISATION + TEMPÉRATURES (données issues du moteur uniquement) =====
+const white=M(0xf3f3f1,.4),dk=M(0x24272a,.6),AC={},ACP=[['CLIM 1',4.6,1.2],['CLIM 2',-1.8,-.3]],PICK=[];
+ACP.forEach(([id,x,z])=>{const g=new THREE.Group();g.position.set(x,H,z);S.add(g);const o=AC[id]={id,g,vanes:[]};
+B(.92,.05,.92,0,0,-.025,0,{m:white,g,ns:1});B(.72,.012,.72,0,0,-.055,0,{m:dk,g,ns:1});B(.34,.012,.34,0,0,-.062,0,{m:dk,g,ns:1});
+for(let i=-2;i<=2;i++)B(.3,.01,.026,0,0,-.072,i*.065,{m:white,g,ns:1});
+[[0,-.33,-1,0],[0,.33,1,0],[.33,0,-1,1],[-.33,0,1,1]].forEach(([px,pz,s,ew])=>{const pv=new THREE.Group();pv.position.set(px,-.07,pz);g.add(pv);B(ew?.1:.62,.012,ew?.62:.1,0,0,0,0,{m:white,g:pv,ns:1});o.vanes.push([pv,s,ew])});
+o.led=B(.05,.012,.05,0,.38,-.062,.38,{m:new THREE.MeshStandardMaterial({color:0x555555}),g,ns:1});
+const cv=o.cv=document.createElement('canvas');cv.width=400;cv.height=210;o.tx=new THREE.CanvasTexture(cv);o.tx.encoding=THREE.sRGBEncoding;
+o.sp=new THREE.Sprite(new THREE.SpriteMaterial({map:o.tx,depthTest:false,transparent:true}));o.sp.scale.set(1.5,.79,1);o.sp.position.set(x,H-.62,z);o.sp.renderOrder=10;S.add(o.sp);
+g.traverse(c=>{c.userData.ac=id;PICK.push(c)});o.sp.userData.ac=id;PICK.push(o.sp)});
+const nm=v=>v==null?undefined:(v===''?undefined:(isFinite(+String(v).replace(',','.'))?+String(v).replace(',','.'):undefined));
+const bl=v=>{if(v==null||v==='')return;const s=String(v).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');if(['on','1','true','marche','en marche','run','allume'].includes(s))return true;if(['off','0','false','arret','stop','eteint'].includes(s))return false};
+const nid=k=>{const m=String(k).match(/\d+/);return m?'CLIM '+m[0]:null};
+const fn=v=>(+v).toFixed(1).replace('.',',');
+let DATA=null,idx=0,stale=false,sel=null,labels=true,timer=null;
+function fromJSON(o){let r0=o.rows||o.minutes||o.results||[];if(!r0.length&&o.meteo&&Array.isArray(o.meteo.t_ext))r0=o.meteo.t_ext.map((v,i)=>({t:i*60,ext:v,neb:(o.meteo.nebulosite||[])[i]}));const rows=r0.map(r=>{const x={t:nm(r.t??r.minute),ext:nm(r.ext),neb:nm(r.neb),room:nm(r.room??r.piece??r.room_temp),probe:nm(r.probe??r.sonde??r.probe_temp),units:{}};const s=r.units||r.clims||r.ac||{};(Array.isArray(s)?s.map(u=>[u.id??u.name,u]):Object.entries(s)).forEach(([k,u])=>{const id=nid(k);if(id)x.units[id]={temp:nm(u.temp??u.temperature),setpoint:nm(u.setpoint??u.consigne),on:bl(u.state??u.etat??u.on)}});return x}).filter(r=>r.t!=null);
+return {name:o.scenario||o.name||'Scénario',start:o.start||(o.meteo?'00:00':null),desc:o.description||null,base:o.base||null,rows,events:(o.events||[]).map(e=>({t:nm(e.t??e.minute),label:e.label||e.text||e.type||'Événement'}))}}
+function fromCSV(tx,name){const ln=tx.trim().split(/\r?\n/),d=ln[0].includes(';')?';':',';const hd=ln[0].split(d).map(h=>h.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,''));
+const rows=ln.slice(1).map(l=>{const c=l.split(d),r={units:{}};hd.forEach((h,i)=>{const v=c[i];let m;if(['t','minute','time'].includes(h))r.t=nm(v);else if(/^(room|piece|temp_?room|temperature_?piece)$/.test(h))r.room=nm(v);else if(/^(probe|sonde)/.test(h))r.probe=nm(v);else if(m=h.match(/^clim(\d+)_(.+)$/)){const u=r.units['CLIM '+m[1]]=r.units['CLIM '+m[1]]||{},f=m[2];if(/^(temp|temperature)$/.test(f))u.temp=nm(v);else if(/^(setpoint|consigne)$/.test(f))u.setpoint=nm(v);else if(/^(state|etat|on)$/.test(f))u.on=bl(v)}});return r}).filter(r=>r.t!=null);
+return {name,start:null,rows,events:[]}}
+const tcol=t=>t<21?'#60a5fa':t<=25?'#4ade80':t<=27?'#fb923c':'#f87171';
+const row=()=>DATA&&DATA.rows[idx];
+function info(id){const r=row(),u=(r&&r.units[id])||{};return {r,u}}
+function draw(o){const {r,u}=info(o.id),g=o.cv.getContext('2d'),w=400,h=210;g.clearRect(0,0,w,h);
+const col=u.on===true?'#22c55e':u.on===false?'#9ca3af':'#f59e0b';g.fillStyle='rgba(16,20,26,.9)';g.beginPath();g.roundRect(4,4,w-8,h-8,18);g.fill();g.lineWidth=6;g.strokeStyle=col;g.stroke();
+g.fillStyle='#fff';g.font='bold 34px sans-serif';g.fillText(o.id,18,46);g.fillStyle=col;g.beginPath();g.arc(w-34,34,12,0,7);g.fill();
+g.font='26px sans-serif';let tl,tc='#fff';if(!r){tl='Aucune donnée chargée'}else if(u.temp!=null){tl='Température : '+fn(u.temp)+' °C';tc=tcol(u.temp)}else if(r.room!=null){tl='Pièce (commune) : '+fn(r.room)+' °C';tc=tcol(r.room)}else tl='Température : n/d';
+g.fillStyle=tc;g.fillText(tl,18,98);g.fillStyle='#e5e7eb';g.fillText('Consigne : '+(u.setpoint!=null?fn(u.setpoint)+' °C':'n/d'),18,140);
+g.fillStyle=col;g.fillText('État : '+(u.on===true?'EN MARCHE':u.on===false?'ARRÊT':'n/d'),18,182);o.tx.needsUpdate=true;
+o.led.material.color.set(col);o.led.material.emissive.set(u.on===true?0x16a34a:u.on===false?0x000000:0x92400e);
+o.vanes.forEach(([pv,s,ew])=>{const a=u.on===true?.5:0;if(ew)pv.rotation.z=s*a;else pv.rotation.x=s*a});o.sp.visible=labels}
+const tf=t=>{if(DATA&&DATA.start){const[a,b]=DATA.start.split(':').map(Number),m=a*60+b+t;return String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0')}return 'T+'+t+' min'};
+function refresh(){Object.values(AC).forEach(draw);const r=row();
+$h.innerHTML=r?'<b>'+tf(r.t)+'</b>'+(stale?' <span style="color:#f59e0b">⚠ résultats obsolètes</span>':'')+(r.ext!=null?'<br>Extérieur (scénario) : '+fn(r.ext)+' °C · nébulosité '+(r.neb!=null?Math.round(r.neb*100)+' %':'n/d'):'')+'<br>Pièce (réelle) : '+(r.room!=null?fn(r.room)+' °C':'n/d (non calculée)')+'<br>Sonde (mesurée) : '+(r.probe!=null?fn(r.probe)+' °C':'n/d'):'Aucun scénario chargé';
+$r.value=idx;$tm.textContent=r?tf(r.t):'—';showInfo()}
+function showInfo(){if(!sel){$i.style.display='none';return}const {r,u}=info(sel),o=(v,s='')=>v!=null?fn(v)+s:'n/d (non fourni par le moteur)';
+$i.style.display='block';$i.innerHTML='<b>'+sel+'</b> <a href="#" onclick="sel=null;showInfo();return false">✕</a><br>État : '+(u.on===true?'EN MARCHE':u.on===false?'ARRÊT':'n/d')+'<br>Température propre : '+o(u.temp,' °C')+'<br>Consigne : '+o(u.setpoint,' °C')+'<br>Pièce (réelle) : '+(r?o(r.room,' °C'):'n/d')+'<br>Sonde (mesurée) : '+(r?o(r.probe,' °C'):'n/d')+(r&&r.room!=null&&r.probe!=null?'<br>Écart sonde − pièce : '+fn(r.probe-r.room)+' °C':'')+'<br>Heure : '+(r?tf(r.t):'—')+((r&&u.temp==null&&r.room!=null)?'<br><i>Pas de température propre à ce climatiseur : la valeur affichée sur l’étiquette est la température commune de la pièce.</i>':'')+'<br><small>Position sur le plan : estimée d’après le panorama.</small>'}
+function setData(d,keepT){if(!d.rows.length){stat('Fichier sans données exploitables.');return}d.rows.sort((a,b)=>a.t-b.t);const t=keepT&&row()?row().t:null;DATA=d;idx=Math.max(0,d.rows.findIndex(r=>r.t===t));$r.max=d.rows.length-1;$r.disabled=false;stale=false;$n.textContent=d.name;evl();refresh();stat('Scénario chargé : '+d.rows.length+' pas de temps.'+(d.desc?' '+d.desc:'')+(d.rows.some(r=>r.room!=null||Object.keys(r.units).length)?'':' Ce fichier ne contient que la météo : températures de la pièce et des climatiseurs non calculées (moteur requis).'))}
+function setIdx(i){idx=Math.max(0,Math.min(DATA.rows.length-1,i));refresh()}
+function evl(){$e.innerHTML=(DATA?DATA.events:[]).map((e,i)=>'<div>'+tf(e.t)+' — '+e.label+' <a href="#" onclick="edE('+i+');return false">✎</a> <a href="#" onclick="rmE('+i+');return false">✕</a></div>').join('')||'<i>Aucun événement</i>'}
+async function rerun(){stale=true;if(window.SimEngine&&typeof SimEngine.run==='function'){stat('Recalcul en cours…');try{const res=await SimEngine.run({scenario:DATA.name,events:DATA.events});const ev=DATA.events,d=Array.isArray(res.rows)||res.rows?fromJSON(res):fromJSON({rows:res});d.events=ev;d.name=DATA.name;setData(d,true);return}catch(e){stat('Échec du recalcul : '+e.message)}}else stat('Moteur de simulation non connecté : les événements sont modifiés mais les températures NE sont PAS recalculées.');evl();refresh()}
+function addE(){if(!DATA)return stat('Chargez d’abord un scénario.');const t=nm($et.value),l=$el.value.trim();if(t==null||!l)return;DATA.events.push({t,label:l});DATA.events.sort((a,b)=>a.t-b.t);$el.value='';rerun()}
+window.rmE=i=>{DATA.events.splice(i,1);rerun()};window.edE=i=>{const l=prompt('Libellé',DATA.events[i].label),t=prompt('Minute',DATA.events[i].t);if(l!=null&&nm(t)!=null){DATA.events[i]={t:nm(t),label:l};rerun()}};
+const stat=m=>$s.textContent=m;
+document.head.insertAdjacentHTML('beforeend','<style>.p{position:fixed;background:var(--bt);color:var(--fg);border:1px solid rgba(128,128,128,.4);border-radius:12px;padding:8px 10px;font-size:13px;line-height:1.5;max-width:min(300px,calc(100vw - 24px))}#hud{top:calc(34px + env(safe-area-inset-top,0px));right:10px}#side{top:calc(34px + env(safe-area-inset-top,0px));left:10px;max-height:46vh;overflow:auto}#info{right:10px;top:calc(130px + env(safe-area-inset-top,0px));display:none}#tl{left:8px;right:8px;bottom:calc(64px + env(safe-area-inset-bottom,0px));display:flex;gap:8px;align-items:center;max-width:none}#tl input[type=range]{flex:1}input[type=text],input[type=number],select{background:transparent;color:inherit;border:1px solid rgba(128,128,128,.5);border-radius:6px;padding:3px;max-width:100%}pre{white-space:pre-wrap;font-size:11px;margin:4px 0}</style>');
+document.body.insertAdjacentHTML('beforeend','<div id="hud" class="p"></div><div id="info" class="p"></div><div id="side" class="p"><details><summary><b>Scénario &amp; événements</b></summary><div>Fichier JSON/CSV du moteur : <input id="fi" type="file" accept=".json,.csv"></div><div><b id="nm">—</b></div><div id="stat" style="color:#f59e0b">Aucun résultat de simulation chargé : aucune température affichée.</div><div id="ev"></div><div><input id="et" type="number" placeholder="min" style="width:60px"> <input id="el" type="text" placeholder="Événement" style="width:120px"> <button style="padding:4px 8px" onclick="addE()">Ajouter</button></div><details><summary>Format attendu</summary><pre>JSON : {"scenario":"…","start":"08:00",\n "rows":[{"t":0,"room":…,"probe":…,\n  "units":{"CLIM 1":{"temp":…,"setpoint":…,"state":"ON"}}}],\n "events":[{"t":30,"label":"…"}]}\nCSV : t;room;probe;clim1_temp;clim1_setpoint;clim1_state;clim2_…\nLes champs absents s’affichent « n/d ».\nMoteur branché : window.SimEngine.run({scenario,events}) → rows</pre></details></div></details></div><div id="tl" class="p"><button id="pl" style="padding:6px 10px">▶</button><input id="rg" type="range" min="0" max="0" value="0" disabled><select id="sp"><option value="1">×1</option><option value="4">×4</option><option value="10">×10</option></select><span id="tm" style="min-width:70px">—</span></div>');
+const $h=document.getElementById('hud'),$i=document.getElementById('info'),$r=document.getElementById('rg'),$tm=document.getElementById('tm'),$e=document.getElementById('ev'),$n=document.getElementById('nm'),$s=document.getElementById('stat'),$et=document.getElementById('et'),$el=document.getElementById('el');
+document.getElementById('fi').onchange=e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{setData(/\.csv$/i.test(f.name)?fromCSV(rd.result,f.name):fromJSON(JSON.parse(rd.result)))}catch(x){stat('Lecture impossible : '+x.message)}};rd.readAsText(f)};
+$r.oninput=()=>setIdx(+$r.value);
+document.getElementById('pl').onclick=function(){if(timer){clearInterval(timer);timer=null;this.textContent='▶';return}if(!DATA)return;this.textContent='⏸';const b=this;timer=setInterval(()=>{if(idx>=DATA.rows.length-1){clearInterval(timer);timer=null;b.textContent='▶'}else setIdx(idx+1)},400/+document.getElementById('sp').value)};
+const bt=document.createElement('button');bt.textContent='Étiquettes';bt.onclick=()=>{labels=!labels;Object.values(AC).forEach(o=>o.sp.visible=labels)};document.getElementById('ui').appendChild(bt);
+let dn=null;const RC=new THREE.Raycaster(),mv=new THREE.Vector2();R.domElement.addEventListener('pointerdown',e=>dn=[e.clientX,e.clientY]);
+R.domElement.addEventListener('pointerup',e=>{if(!dn||Math.hypot(e.clientX-dn[0],e.clientY-dn[1])>5)return;mv.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);RC.setFromCamera(mv,C);const h=RC.intersectObjects(PICK,false)[0];if(h){sel=h.object.userData.ac;showInfo()}});
+refresh();
+S.fog=null;
+addEventListener('resize',()=>{R.setSize(innerWidth,innerHeight);C.aspect=innerWidth/innerHeight;C.updateProjectionMatrix()});
+(function a(){requestAnimationFrame(a);O.update();R.render(S,C)})();
+</script></body></html>

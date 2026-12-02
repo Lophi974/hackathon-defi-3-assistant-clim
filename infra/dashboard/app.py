@@ -131,6 +131,15 @@ def legende(fig, nom, couleur):
                              marker=dict(symbol="square", size=12, color=couleur)))
 
 
+def axe_plausible(df, colonnes):
+    """Axe vertical calé sur les valeurs entre 0 et 50 °C : une sonde à -40 °C ne doit pas écraser la courbe."""
+    valeurs = pd.concat([pd.to_numeric(df[c], errors="coerce") for c in colonnes if c in df])
+    valeurs = valeurs[(valeurs >= 0) & (valeurs <= 50)]
+    bas = min(PLAGE_CONFORT[0], valeurs.min() if len(valeurs) else PLAGE_CONFORT[0]) - 1
+    haut = max(PLAGE_CONFORT[1], valeurs.max() if len(valeurs) else PLAGE_CONFORT[1]) + 1
+    return [bas, haut]
+
+
 def courbes(df, verite):
     """Vue globale : une seule courbe. Température, consigne, confort, présence en fond, clim en bas."""
     fig = go.Figure()
@@ -173,17 +182,51 @@ def courbes(df, verite):
                        for v in avec_message["messages"]],
             hoverinfo="text+x"))
 
-    # Axe vertical calé sur les valeurs plausibles : une sonde à -40 °C ne doit pas écraser la courbe
-    valeurs = pd.concat([df[c] for c in ("t_piece", "t_reelle", "consigne") if c in df])
-    valeurs = valeurs[(valeurs >= 0) & (valeurs <= 50)]
-    bas = min(PLAGE_CONFORT[0], valeurs.min() if len(valeurs) else PLAGE_CONFORT[0]) - 1
-    haut = max(PLAGE_CONFORT[1], valeurs.max() if len(valeurs) else PLAGE_CONFORT[1]) + 1
-    fig.update_yaxes(title_text="°C", range=[bas, haut])
+    fig.update_yaxes(title_text="°C", range=axe_plausible(df, ("t_piece", "t_reelle", "consigne")))
 
     fig.update_layout(height=560, hovermode="x unified", margin=dict(t=20, b=20, l=10, r=10),
                       legend=dict(orientation="h", y=-0.12))
     # Axe des heures forcé : sinon Plotly le devine à partir des entrées de légende vides et le croit numérique
     fig.update_xaxes(type="date", tickformat="%H:%M")
+    st.plotly_chart(fig, width="stretch")
+
+
+def temperatures(df, verite):
+    """Onglet Températures : toutes les sondes, sans filtre, et les pannes de la sonde pièce."""
+    sonde = pd.to_numeric(df["t_piece"], errors="coerce")
+    absente = sonde.isna()
+    aberrante = sonde.notna() & ((sonde < 0) | (sonde > 50))
+    c = st.columns(2)
+    c[0].metric("Sonde pièce absente", "%d min" % absente.sum())
+    c[1].metric("Sonde pièce aberrante", "%d min" % aberrante.sum(), help="valeur hors de 0 à 50 °C")
+
+    fig = go.Figure()
+    fig.add_hrect(y0=PLAGE_CONFORT[0], y1=PLAGE_CONFORT[1], line_width=0,
+                  fillcolor="seagreen", opacity=0.12, annotation_text="confort", annotation_position="top left")
+    panne = absente | aberrante
+    for debut, fin in periodes(df, panne):
+        fig.add_vrect(x0=debut, x1=fin, fillcolor="red", opacity=0.15, line_width=0, layer="below")
+
+    series = [
+        ("t_ext", "Extérieur", dict(color="#b0b0b0", dash="dot")),
+        ("t_piece", "Sonde pièce", dict(color="#1f77b4")),
+        ("t_reprise", "Sonde reprise", dict(color="#9467bd", width=1)),
+    ]
+    if verite:
+        series += [
+            ("t_reelle", "Réelle", dict(color="#d62728", width=2)),
+            ("t_masse", "Murs", dict(color="#8c564b", dash="dash")),
+        ]
+    for colonne, nom, ligne in series:
+        if colonne in df:
+            fig.add_trace(go.Scatter(x=df["t"], y=df[colonne], name=nom, line=ligne))
+    if panne.any():
+        legende(fig, "Panne sonde pièce", "rgba(255,0,0,0.4)")
+
+    fig.update_layout(height=560, hovermode="x unified", margin=dict(t=20, b=20, l=10, r=10),
+                      legend=dict(orientation="h", y=-0.12))
+    fig.update_xaxes(type="date", tickformat="%H:%M")
+    fig.update_yaxes(title_text="°C", range=axe_plausible(df, [c for c, _, _ in series]))
     st.plotly_chart(fig, width="stretch")
 
 
@@ -326,6 +369,13 @@ def vue_globale():
 
 
 @rafraichi
+def vue_temperatures():
+    d = donnees()
+    if d is not None:
+        temperatures(d[0], d[1])
+
+
+@rafraichi
 def a_venir():
     if donnees() is not None:
         st.info("À venir.")
@@ -337,7 +387,9 @@ def a_venir():
     "Assistant (n8n · Postgres)", "Comparer"])
 with onglet_global:
     vue_globale()
-for onglet in (onglet_temperatures, onglet_clim, onglet_occupants, onglet_confort, onglet_evenements):
+with onglet_temperatures:
+    vue_temperatures()
+for onglet in (onglet_clim, onglet_occupants, onglet_confort, onglet_evenements):
     with onglet:
         a_venir()
 with onglet_llm:

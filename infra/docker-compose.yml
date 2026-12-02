@@ -126,6 +126,7 @@ services:
     volumes:
       - ${RESULTATS_DIR:-../starter-pack/resultats}:/data/resultats:ro
       - ./dashboard/app.py:/app/app.py:ro      # rechargé à chaud quand on modifie app.py
+      - ./dashboard/confort.py:/app/confort.py:ro
     ports:
       - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
     depends_on:

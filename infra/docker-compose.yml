@@ -1,0 +1,138 @@
+# Stack locale de l'assistant clim : Postgres + Ollama + n8n.
+#
+#   cd infra && cp .env.example .env && docker compose up -d
+#
+# Avec un GPU NVIDIA (nvidia-container-toolkit installé) :
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+#
+# Les ports ne sont ouverts que sur 127.0.0.1 : rien n'est exposé sur le réseau.
+
+name: clim
+
+x-n8n-env: &n8n-env
+  DB_TYPE: postgresdb
+  DB_POSTGRESDB_HOST: postgres
+  DB_POSTGRESDB_PORT: 5432
+  DB_POSTGRESDB_DATABASE: n8n
+  DB_POSTGRESDB_USER: ${POSTGRES_USER}
+  DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
+  N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+  GENERIC_TIMEZONE: Indian/Reunion
+  TZ: Indian/Reunion
+  N8N_SECURE_COOKIE: "false"
+  N8N_DIAGNOSTICS_ENABLED: "false"
+  N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+  N8N_PERSONALIZATION_ENABLED: "false"
+  N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+  EXECUTIONS_DATA_PRUNE: "true"
+  EXECUTIONS_DATA_MAX_AGE: 72
+  # Lus par les workflows ($env.…)
+  OLLAMA_URL: http://ollama:11434
+  OLLAMA_MODEL: ${OLLAMA_MODEL}
+  # Lus par le script d'import (identifiants Postgres de la base métier)
+  POSTGRES_USER: ${POSTGRES_USER}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: n8n            # base interne de n8n ; la base métier « clim » est créée par init/
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"   # 5432 est déjà pris par le Postgres de l'hôte
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d clim"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m        # le modèle reste chargé pendant la démo
+      OLLAMA_NUM_PARALLEL: 1
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11435}:11434"   # 11434 est réservé à l'Ollama de l'hôte
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Télécharge le modèle une fois (les fois suivantes, il est déjà dans le volume).
+  ollama-pull:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+  n8n:
+    image: n8nio/n8n:${N8N_VERSION:-3.4.1}
+    restart: unless-stopped
+    environment: *n8n-env
+    volumes:
+      - n8n_data:/home/node/.n8n
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5678/healthz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Importe identifiant Postgres + workflows, les publie, puis s'arrête.
+  # Il attend que n8n tourne : n8n 3.x n'initialise sa clé de chiffrement qu'au premier démarrage,
+  # et l'instance en marche applique d'elle-même les workflows publiés.
+  n8n-import:
+    image: n8nio/n8n:${N8N_VERSION:-3.4.1}
+    environment: *n8n-env
+    entrypoint: ["/bin/sh", "/import/import.sh"]
+    volumes:
+      - ./n8n:/import:ro
+    depends_on:
+      n8n:
+        condition: service_healthy
+    restart: "no"
+
+  # Tableau de bord Streamlit : lit les résultats du simulateur et la base « clim ».
+  dashboard:
+    build: ./dashboard
+    restart: unless-stopped
+    environment:
+      RESULTATS_DIR: /data/resultats
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: clim
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ${RESULTATS_DIR:-../starter-pack/resultats}:/data/resultats:ro
+      - ./dashboard/app.py:/app/app.py:ro      # rechargé à chaud quand on modifie app.py
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  ollama_data:
+  n8n_data:

@@ -41,3 +41,41 @@ python3 simulateur/simulate.py --verifier    # le simulateur tourne-t-il sur ta 
 python3 simulateur/simulate.py               # une journée type avec le thermostat à 18 °C
 python3 simulateur/simulate.py --scenario canicule --controleur "python3 ton_dossier/controleur.py"
 ```
+
+## Notre stack : Docker + n8n + Ollama + Postgres + Streamlit
+
+Prérequis : Docker et Docker Compose v2. Détails, GPU et dépannage dans [`infra/README.md`](infra/README.md).
+
+```bash
+# 1. Configurer (une seule fois)
+cd infra
+cp .env.example .env
+sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 12)/" .env
+sed -i "s/^N8N_ENCRYPTION_KEY=.*/N8N_ENCRYPTION_KEY=$(openssl rand -hex 24)/" .env
+
+# 2. Lancer les services (le 1er lancement télécharge les images et le modèle qwen2.5:3b, ~2 Go)
+docker compose up -d --build
+docker compose ps -a        # postgres, ollama, n8n, dashboard « healthy » ; ollama-pull et n8n-import « Exited (0) »
+
+# 3. Vérifier : 5 phrases passent par n8n → Ollama → Postgres
+./test_stack.sh
+
+# 4. Jouer une journée avec l'assistant
+cd ../starter-pack
+python3 simulateur/simulate.py --scenario journee_bavarde --controleur "python3 assistant/controleur.py"
+```
+
+| Service | URL |
+|---|---|
+| Tableau de bord (Streamlit) | http://localhost:8501 |
+| n8n (créer le compte au 1er accès) | http://localhost:5678 |
+| Ollama | http://localhost:11435 |
+| Postgres (`clim` / base `clim`) | localhost:5433 |
+
+```bash
+docker compose logs -f n8n      # suivre un service
+docker compose down             # arrêter (les données sont gardées)
+docker compose down -v          # tout effacer : bases, modèle, comptes n8n
+```
+
+> `failed to connect … desktop/docker.sock` ? Ton contexte Docker pointe vers Docker Desktop arrêté : `docker context use default`.

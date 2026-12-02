@@ -268,6 +268,73 @@ def temperatures(df, verite):
     st.plotly_chart(fig, width="stretch")
 
 
+def clim_energie(df, verite, bilan):
+    """Onglet Clim et énergie : comment la consommation se construit au fil de la journée."""
+    marche = df["marche"] == 1
+    bloque = df["compresseur_bloque"] == 1
+    ref = (bilan or {}).get("reference", {})
+
+    c = st.columns(4)
+    c[0].metric("Temps de marche de la clim", duree(marche.sum()),
+                help="Temps où la clim était réellement en marche (colonne `marche`).")
+    if bilan:
+        delta, couleur = None, "off"
+        if ref.get("demarrages_compresseur") is not None:
+            ecart = bilan["demarrages_compresseur"] - ref["demarrages_compresseur"]
+            delta, couleur = ecart_reference(ecart, "%d démarrages" % abs(ecart))
+        c[1].metric("Démarrages du compresseur", bilan["demarrages_compresseur"], delta=delta, delta_color=couleur,
+                    help="Nombre de mises en marche. Trop de démarrages usent le matériel : "
+                         "signe d'une régulation qui fait du yo-yo.")
+        c[2].metric("Changements de consigne", bilan["changements_de_consigne"],
+                    help="Nombre de fois où la consigne appliquée a changé. "
+                         "Une vraie clim n'aime pas recevoir un ordre par minute.")
+    else:
+        c[1].metric("Démarrages du compresseur", "–", help="Disponible à la fin du run, dans le bilan.")
+        c[2].metric("Changements de consigne", "–", help="Disponible à la fin du run, dans le bilan.")
+    c[3].metric("Compresseur bloqué", duree(bloque.sum()),
+                help="Temps où la clim voulait redémarrer mais attendait la fin de ses 3 minutes de protection. "
+                     "Souvent bloqué = le contrôleur coupe et relance trop vite.")
+
+    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.07, row_heights=[0.36, 0.36, 0.28],
+                        subplot_titles=("Consommation cumulée depuis minuit (kWh)", "Puissance (W)",
+                                        "Consigne demandée et appliquée (°C)"))
+
+    # 1. Consommation cumulée : c'est elle qui donne le total du bilan
+    fig.add_trace(go.Scatter(x=df["t"], y=df["kwh_cumules"], name="Consommation cumulée",
+                             fill="tozeroy", line=dict(color="#1f77b4", width=2)), row=1, col=1)
+    haut = df["kwh_cumules"].max()
+    if ref.get("kwh") is not None:
+        fig.add_hline(y=ref["kwh"], row=1, col=1, line=dict(color="#7f7f7f", dash="dash"),
+                      annotation_text="total de la clim à 18 °C : %s" % fmt(ref["kwh"], " kWh", 2),
+                      annotation_position="top left")
+        haut = max(haut, ref["kwh"])
+    fig.update_yaxes(title_text="kWh", range=[0, (haut or 1) * 1.15], row=1, col=1)
+
+    # 2. Puissance électrique (ce qu'on paie) et froid produit (vérité, fin de run)
+    fig.add_trace(go.Scatter(x=df["t"], y=df["puissance_w"], name="Puissance électrique",
+                             fill="tozeroy", line=dict(color="#17becf", width=1)), row=2, col=1)
+    if verite and "puissance_froid_w" in df:
+        fig.add_trace(go.Scatter(x=df["t"], y=df["puissance_froid_w"], name="Froid produit",
+                                 line=dict(color="#9467bd", width=1)), row=2, col=1)
+    if bloque.any():
+        fig.add_trace(go.Scatter(x=df.loc[bloque, "t"], y=[0] * int(bloque.sum()), mode="markers",
+                                 name="Compresseur bloqué", marker=dict(color="red", symbol="x", size=7)),
+                      row=2, col=1)
+    fig.update_yaxes(title_text="W", row=2, col=1)
+
+    # 3. Consigne demandée par le contrôleur et consigne appliquée par la clim
+    fig.add_trace(go.Scatter(x=df["t"], y=df["consigne_demandee"], name="Consigne demandée",
+                             line=dict(color="#ff7f0e", shape="hv", width=1, dash="dot")), row=3, col=1)
+    fig.add_trace(go.Scatter(x=df["t"], y=df["consigne"].where(marche), name="Consigne appliquée (clim en marche)",
+                             line=dict(color="#ff7f0e", shape="hv", width=2)), row=3, col=1)
+    fig.update_yaxes(title_text="°C", row=3, col=1)
+
+    fig.update_layout(height=820, hovermode="x unified", margin=dict(t=40, b=20, l=10, r=10),
+                      legend=dict(orientation="h", y=-0.06))
+    fig.update_xaxes(type="date", tickformat="%H:%M")
+    st.plotly_chart(fig, width="stretch")
+
+
 def conversation(df):
     lignes = []
     for _, ligne in df.iterrows():
@@ -397,6 +464,12 @@ def vue_temperatures(choix):
         temperatures(d[0], d[1])
 
 
+def vue_clim(choix):
+    d = donnees(choix)
+    if d is not None:
+        clim_energie(*d)
+
+
 def a_venir(choix):
     if donnees(choix) is not None:
         st.info("À venir.")
@@ -424,7 +497,9 @@ def vue_tableau_de_bord():
         rafraichi(vue_globale)(choix, voir_conversation)
     with onglet_temperatures:
         rafraichi(vue_temperatures)(choix)
-    for onglet in (onglet_clim, onglet_occupants, onglet_confort, onglet_evenements):
+    with onglet_clim:
+        rafraichi(vue_clim)(choix)
+    for onglet in (onglet_occupants, onglet_confort, onglet_evenements):
         with onglet:
             rafraichi(a_venir)(choix)
     with onglet_llm:

@@ -335,6 +335,44 @@ def clim_energie(df, verite, bilan):
     st.plotly_chart(fig, width="stretch")
 
 
+def occupants(df, verite):
+    """Onglet Occupants : personnes détectées et réellement présentes, erreurs du détecteur."""
+    detectes = pd.to_numeric(df["occupants_detectes"], errors="coerce")
+    reels = pd.to_numeric(df["presence_reelle"], errors="coerce") if verite and "presence_reelle" in df else None
+    reference = reels if reels is not None else detectes
+    erreur = (detectes != reels) & reels.notna() if reels is not None else None
+
+    c = st.columns(3)
+    c[0].metric("Présence dans la pièce", duree((reference.fillna(0) > 0).sum()),
+                help="Temps où au moins une personne était là : présence %s." % (
+                    "réelle" if reels is not None else "détectée (la présence réelle arrive à la fin du run)"))
+    maximum = reference.max()
+    c[1].metric("Maximum de personnes", "–" if pd.isna(maximum) else "%d" % maximum,
+                help="Nombre maximum de personnes en même temps.")
+    if erreur is not None:
+        c[2].metric("Détecteur en erreur", duree(erreur.sum()),
+                    help="Temps où le nombre de personnes détectées diffère du nombre réellement présent.")
+    else:
+        c[2].metric("Détecteur en erreur", "–", help="Disponible à la fin du run, avec la présence réelle.")
+
+    fig = go.Figure()
+    if erreur is not None:
+        for debut, fin in periodes(df, erreur):
+            fig.add_vrect(x0=debut, x1=fin, fillcolor="red", opacity=0.15, line_width=0, layer="below")
+    fig.add_trace(go.Scatter(x=df["t"], y=detectes, name="Détectées",
+                             line=dict(color="#2ca02c", shape="hv", width=2)))
+    if reels is not None:
+        fig.add_trace(go.Scatter(x=df["t"], y=reels, name="Réellement présentes",
+                                 line=dict(color="#8c564b", shape="hv", width=2, dash="dot")))
+    if erreur is not None and erreur.any():
+        legende(fig, "Détecteur en erreur", "rgba(255,0,0,0.4)")
+    fig.update_layout(height=460, hovermode="x unified", margin=dict(t=20, b=20, l=10, r=10),
+                      legend=dict(orientation="h", y=-0.15))
+    fig.update_xaxes(type="date", tickformat="%H:%M")
+    fig.update_yaxes(title_text="personnes", rangemode="tozero", dtick=1 if (maximum or 0) <= 12 else None)
+    st.plotly_chart(fig, width="stretch")
+
+
 def conversation(df):
     lignes = []
     for _, ligne in df.iterrows():
@@ -470,6 +508,12 @@ def vue_clim(choix):
         clim_energie(*d)
 
 
+def vue_occupants(choix):
+    d = donnees(choix)
+    if d is not None:
+        occupants(d[0], d[1])
+
+
 def a_venir(choix):
     if donnees(choix) is not None:
         st.info("À venir.")
@@ -499,7 +543,9 @@ def vue_tableau_de_bord():
         rafraichi(vue_temperatures)(choix)
     with onglet_clim:
         rafraichi(vue_clim)(choix)
-    for onglet in (onglet_occupants, onglet_confort, onglet_evenements):
+    with onglet_occupants:
+        rafraichi(vue_occupants)(choix)
+    for onglet in (onglet_confort, onglet_evenements):
         with onglet:
             rafraichi(a_venir)(choix)
     with onglet_llm:

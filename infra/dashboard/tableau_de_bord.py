@@ -178,6 +178,19 @@ def axe_plausible(df, colonnes):
     return [bas, haut]
 
 
+def etoiles_messages(fig, df, colonne):
+    """Les messages, en étoiles sur la courbe `colonne` (dernière valeur connue si la sonde est muette)."""
+    avec_message = df[df["messages"].fillna("").astype(str).str.len() > 2]
+    if len(avec_message):
+        y = df[colonne].ffill().loc[avec_message.index]
+        fig.add_trace(go.Scatter(
+            x=avec_message["t"], y=y, mode="markers", name="Message",
+            marker=dict(symbol="star", size=10, color="gold", line=dict(color="black", width=1)),
+            hovertext=[" / ".join("%s : %s" % (m["occupant"], m["texte"]) for m in json_ou_vide(v))
+                       for v in avec_message["messages"]],
+            hoverinfo="text+x"))
+
+
 def courbes(df, verite):
     """Vue globale : une seule courbe. Température, consigne, confort, présence en fond, clim en bas."""
     fig = go.Figure()
@@ -209,16 +222,7 @@ def courbes(df, verite):
     fig.add_trace(go.Scatter(x=df["t"], y=df["consigne"].where(df["marche"] == 1), name="Consigne (clim en marche)",
                              line=dict(color="#ff7f0e", shape="hv", width=2)))
 
-    # Les messages, en étoiles sur la courbe principale (dernière valeur connue si la sonde est muette)
-    avec_message = df[df["messages"].fillna("").astype(str).str.len() > 2]
-    if len(avec_message):
-        y = df[principale].ffill().loc[avec_message.index]
-        fig.add_trace(go.Scatter(
-            x=avec_message["t"], y=y, mode="markers", name="Message",
-            marker=dict(symbol="star", size=10, color="gold", line=dict(color="black", width=1)),
-            hovertext=[" / ".join("%s : %s" % (m["occupant"], m["texte"]) for m in json_ou_vide(v))
-                       for v in avec_message["messages"]],
-            hoverinfo="text+x"))
+    etoiles_messages(fig, df, principale)
 
     fig.update_yaxes(title_text="°C", range=axe_plausible(df, ("t_piece", "t_reelle", "consigne")))
 
@@ -373,6 +377,85 @@ def occupants(df, verite):
     st.plotly_chart(fig, width="stretch")
 
 
+SOURCES = {"auto": "Plaintes automatiques", "script": "Phrases du scénario", "direct": "Phrases en direct"}
+
+
+def confort(df, verite, bilan):
+    """Onglet Confort : chaud, froid, gravité, limites client, et qui parle."""
+    messages = [m for v in df["messages"] for m in json_ou_vide(v)]
+
+    if bilan:
+        ref = bilan.get("reference", {})
+        c = st.columns(4)
+        c[0].metric("Trop chaud", duree(bilan["minutes_trop_chaud"]),
+                    help="Temps où quelqu'un était présent et où la pièce dépassait %d °C (température réelle)."
+                         % PLAGE_CONFORT[1])
+        c[1].metric("Trop froid", duree(bilan["minutes_trop_froid"]),
+                    help="Temps où quelqu'un était présent et où la pièce était sous %d °C (température réelle)."
+                         % PLAGE_CONFORT[0])
+        delta, couleur = None, "off"
+        if ref.get("degres_heures") is not None:
+            ecart = round(bilan["degres_heures"] - ref["degres_heures"], 2)
+            delta, couleur = ecart_reference(ecart, fmt(abs(ecart), " °C·h"))
+        c[2].metric("Gravité de l'inconfort", fmt(bilan["degres_heures"], " °C·h"), delta=delta, delta_color=couleur,
+                    help="Somme des écarts hors de %d-%d °C (degrés-heures). Distingue 26,2 °C (léger) "
+                         "de 31 °C (étouffant)." % PLAGE_CONFORT)
+        delta, couleur = None, "off"
+        if ref.get("minutes_hors_limites_client") is not None:
+            ecart = bilan["minutes_hors_limites_client"] - ref["minutes_hors_limites_client"]
+            delta, couleur = ecart_reference(ecart, duree(ecart))
+        c[3].metric("Consigne hors limites client", duree(bilan["minutes_hors_limites_client"]),
+                    delta=delta, delta_color=couleur,
+                    help="Temps où la consigne appliquée est sortie des limites d'Alvéoles. "
+                         "L'assistant a-t-il vraiment refusé « mets 10 °C » ?")
+        c = st.columns(4)
+        c[0].metric("Températures en présence", "%s → %s" % (fmt(bilan.get("t_min_en_presence")),
+                                                             fmt(bilan.get("t_max_en_presence"), " °C")),
+                    help="La plus basse et la plus haute température réelle quand quelqu'un était là.")
+        c[1].metric("Messages sans réponse",
+                    "%d sur %d" % (bilan["messages_sans_reponse"], bilan["messages"]) if bilan["messages"] else "aucun message",
+                    help="Messages auxquels l'assistant n'a jamais répondu.")
+    else:
+        c = st.columns(4)
+        c[0].metric("Plaintes", sum(1 for m in messages if m.get("source") == "auto"),
+                    help="Plaintes automatiques des occupants depuis minuit.")
+        c[1].metric("Messages", len(messages), help="Tous les messages reçus depuis minuit.")
+        st.caption("Simulation en cours : le détail du confort s'affichera à la fin du run.")
+
+    # Graphique : température réelle et minutes d'inconfort (colonne `inconfort`, fin de run)
+    if verite and "inconfort" in df:
+        fig = go.Figure()
+        fig.add_hrect(y0=PLAGE_CONFORT[0], y1=PLAGE_CONFORT[1], line_width=0,
+                      fillcolor="seagreen", opacity=0.12, annotation_text="confort", annotation_position="top left")
+        for valeur, couleur in (("chaud", "#d62728"), ("froid", "#1f77b4")):
+            for debut, fin in periodes(df, df["inconfort"] == valeur):
+                fig.add_vrect(x0=debut, x1=fin, fillcolor=couleur, opacity=0.15, line_width=0, layer="below")
+        fig.add_trace(go.Scatter(x=df["t"], y=df["t_reelle"], name="Température réelle",
+                                 line=dict(color="#d62728", width=2)))
+        etoiles_messages(fig, df, "t_reelle")
+        if (df["inconfort"] == "chaud").any():
+            legende(fig, "Trop chaud", "rgba(214,39,40,0.4)")
+        if (df["inconfort"] == "froid").any():
+            legende(fig, "Trop froid", "rgba(31,119,180,0.4)")
+        fig.update_layout(height=460, hovermode="x unified", margin=dict(t=20, b=20, l=10, r=10),
+                          legend=dict(orientation="h", y=-0.15))
+        fig.update_xaxes(type="date", tickformat="%H:%M")
+        fig.update_yaxes(title_text="°C", range=axe_plausible(df, ["t_reelle"]))
+        st.plotly_chart(fig, width="stretch")
+
+    # Qui parle ? Un compte par personne et par source, sans interpréter le texte
+    st.markdown("#### Qui parle ?")
+    if not messages:
+        st.info("Aucun message pour l'instant.")
+        return
+    tableau = pd.DataFrame([{"Personne": m.get("occupant", "?"), "source": m.get("source")} for m in messages])
+    resume = tableau.groupby("Personne").size().rename("Messages").to_frame()
+    for source, titre in SOURCES.items():
+        resume[titre] = tableau[tableau["source"] == source].groupby("Personne").size()
+    resume = resume.fillna(0).astype(int).sort_values("Messages", ascending=False)
+    st.dataframe(resume, width="stretch")
+
+
 def conversation(df):
     lignes = []
     for _, ligne in df.iterrows():
@@ -514,6 +597,12 @@ def vue_occupants(choix):
         occupants(d[0], d[1])
 
 
+def vue_confort(choix):
+    d = donnees(choix)
+    if d is not None:
+        confort(*d)
+
+
 def a_venir(choix):
     if donnees(choix) is not None:
         st.info("À venir.")
@@ -545,9 +634,10 @@ def vue_tableau_de_bord():
         rafraichi(vue_clim)(choix)
     with onglet_occupants:
         rafraichi(vue_occupants)(choix)
-    for onglet in (onglet_confort, onglet_evenements):
-        with onglet:
-            rafraichi(a_venir)(choix)
+    with onglet_confort:
+        rafraichi(vue_confort)(choix)
+    with onglet_evenements:
+        rafraichi(a_venir)(choix)
     with onglet_llm:
         vue_postgres()
     with onglet_comparer:

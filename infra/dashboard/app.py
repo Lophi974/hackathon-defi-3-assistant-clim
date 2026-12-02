@@ -270,18 +270,31 @@ with st.sidebar:
     st.caption("Résultats lus dans `%s`" % RESULTATS)
 
 
-@st.fragment(run_every=periode if direct else None)
-def journee():
+def donnees():
+    """Renvoie (df, verite, bilan) pour le scénario choisi, ou None si rien à afficher (message déjà affiché)."""
     if not choix:
         st.info("Aucun résultat dans %s. Lance une simulation depuis starter-pack/ :\n\n"
                 "`python3 simulateur/simulate.py --live --controleur \"python3 assistant/controleur.py\"`" % RESULTATS)
-        return
+        return None
     dossier = RESULTATS / choix
     df, verite = charger_journee(dossier)
     if df is None or df.empty:
         st.info("La simulation démarre…")
-        return
+        return None
     bilan = charger_bilan(dossier) if verite else None
+    return df, verite, bilan
+
+
+# Chaque onglet se rafraîchit seul : l'onglet ouvert reste ouvert pendant le direct.
+rafraichi = st.fragment(run_every=periode if direct else None)
+
+
+@rafraichi
+def vue_globale():
+    d = donnees()
+    if d is None:
+        return
+    df, verite, bilan = d
     st.subheader("%s · %s" % (choix, "journée terminée" if bilan else "en cours, %s" % df.iloc[-1]["heure"]))
     indicateurs(df, bilan)
     if voir_conversation:
@@ -296,9 +309,21 @@ def journee():
         courbes(df, verite)
 
 
-onglet_journee, onglet_llm, onglet_comparer = st.tabs(["Journée", "Assistant (n8n · Postgres)", "Comparer les scénarios"])
-with onglet_journee:
-    journee()
+@rafraichi
+def a_venir():
+    if donnees() is not None:
+        st.info("À venir.")
+
+
+(onglet_global, onglet_temperatures, onglet_clim, onglet_occupants, onglet_confort, onglet_evenements,
+ onglet_llm, onglet_comparer) = st.tabs([
+    "Vue globale", "🌡️ Températures", "⚡ Clim et énergie", "👥 Occupants", "😓 Confort", "⚠️ Événements",
+    "Assistant (n8n · Postgres)", "Comparer"])
+with onglet_global:
+    vue_globale()
+for onglet in (onglet_temperatures, onglet_clim, onglet_occupants, onglet_confort, onglet_evenements):
+    with onglet:
+        a_venir()
 with onglet_llm:
     vue_postgres()
 with onglet_comparer:

@@ -456,6 +456,93 @@ def confort(df, verite, bilan):
     st.dataframe(resume, width="stretch")
 
 
+# Noms lisibles des événements connus ; un nom inconnu (scénario du jury) s'affiche tel quel.
+# « presence » et « absence » restent bruts tant que leur sens n'est pas confirmé.
+NOMS_EVENEMENTS = {
+    "panne_sonde:figee": "Sonde figée",
+    "panne_sonde:pic": "Pic aberrant de la sonde",
+    "panne_sonde:derive": "Sonde qui dérive",
+    "panne_sonde:absente": "Sonde muette",
+    "panne_sonde:soleil": "Sonde au soleil",
+    "pir_aveugle": "Détecteur de présence aveugle",
+    "fenetre_ouverte": "Fenêtre ouverte",
+    "visiteurs": "Visiteurs",
+}
+
+
+def texte_journal(valeur):
+    """Le journal du contrôleur en texte : il peut être du texte ou un objet JSON."""
+    if not isinstance(valeur, str) or not valeur.strip():
+        return ""
+    try:
+        objet = json.loads(valeur)
+    except ValueError:
+        return valeur.strip()
+    if isinstance(objet, dict):
+        return " · ".join("%s : %s" % (cle, val) for cle, val in objet.items())
+    return str(objet)
+
+
+def evenements(df, verite, bilan):
+    """Onglet Événements : événements du scénario, santé du contrôleur, journal des décisions."""
+    # 1. Événements du scénario (colonne `evenements`, fin de run)
+    st.markdown("#### Événements du scénario")
+    if not verite or "evenements" not in df:
+        st.info("Les événements du scénario s'afficheront à la fin du run.")
+    else:
+        actifs = df["evenements"].map(lambda v: {str(e) for e in json_ou_vide(v)})
+        noms = sorted({e for s in actifs for e in s}, key=lambda e: actifs.map(lambda s: e in s).idxmax())
+        if not noms:
+            st.info("Aucun événement dans ce scénario.")
+        else:
+            fig, lignes = go.Figure(), []
+            for nom in noms:
+                libelle = NOMS_EVENEMENTS.get(nom, nom)
+                x, y = [], []
+                for debut, fin in periodes(df, actifs.map(lambda s: nom in s)):
+                    x += [debut, fin, None]
+                    y += [libelle, libelle, None]
+                    lignes.append({"Événement": libelle, "Début": debut.strftime("%H:%M"), "Fin": fin.strftime("%H:%M"),
+                                   "Durée": duree((fin - debut).total_seconds() / 60)})
+                fig.add_trace(go.Scatter(x=x, y=y, mode="lines", name=libelle, line=dict(width=14), showlegend=False))
+            fig.update_layout(height=120 + 40 * len(noms), margin=dict(t=10, b=20, l=10, r=10))
+            fig.update_xaxes(type="date", tickformat="%H:%M", range=[df["t"].min(), df["t"].max()])
+            fig.update_yaxes(autorange="reversed")
+            st.plotly_chart(fig, width="stretch")
+            st.dataframe(pd.DataFrame(lignes), width="stretch", hide_index=True)
+
+    # 2. Santé du contrôleur
+    st.markdown("#### Santé du contrôleur")
+    erreurs = df[df["erreur"].fillna("").astype(str).str.strip() != ""]
+    reponse = pd.to_numeric(df["temps_reponse_ms"], errors="coerce")
+    c = st.columns(4)
+    if bilan:
+        c[0].metric("Erreurs du contrôleur", bilan["erreurs_controleur"],
+                    help="Réponses invalides du contrôleur sur la journée. Doit rester à 0.")
+        c[1].metric("Délais dépassés", bilan.get("delais_depasses", "–"),
+                    help="Minutes où le contrôleur a répondu trop tard. Doit rester à 0.")
+    else:
+        c[0].metric("Erreurs du contrôleur", len(erreurs), help="Minutes avec une erreur depuis minuit.")
+        c[1].metric("Délais dépassés", "–", help="Disponible à la fin du run, dans le bilan.")
+    c[2].metric("Temps de réponse médian", "–" if reponse.isna().all() else "%d ms" % reponse.median(),
+                help="Temps mis par le contrôleur pour répondre, minute par minute.")
+    c[3].metric("Temps de réponse maximum", "–" if reponse.isna().all() else "%d ms" % reponse.max(),
+                help="Le plus long temps de réponse : un appel à l'IA locale peut le faire grimper.")
+    if len(erreurs):
+        st.dataframe(erreurs[["heure", "erreur"]].rename(columns={"heure": "Heure", "erreur": "Erreur"}),
+                     width="stretch", hide_index=True)
+
+    # 3. Journal des décisions : chaque fois que le journal du contrôleur change
+    st.markdown("#### Journal des décisions")
+    journal = df["journal"].map(texte_journal) if "journal" in df else pd.Series("", index=df.index)
+    change = (journal != "") & (journal != journal.shift())
+    if not change.any():
+        st.info("Le contrôleur n'a rien écrit dans son journal.")
+    else:
+        st.dataframe(pd.DataFrame({"Heure": df.loc[change, "heure"], "Décision": journal[change]}).iloc[::-1],
+                     width="stretch", hide_index=True)
+
+
 def conversation(df):
     lignes = []
     for _, ligne in df.iterrows():
@@ -603,9 +690,10 @@ def vue_confort(choix):
         confort(*d)
 
 
-def a_venir(choix):
-    if donnees(choix) is not None:
-        st.info("À venir.")
+def vue_evenements(choix):
+    d = donnees(choix)
+    if d is not None:
+        evenements(*d)
 
 
 def vue_tableau_de_bord():
@@ -637,7 +725,7 @@ def vue_tableau_de_bord():
     with onglet_confort:
         rafraichi(vue_confort)(choix)
     with onglet_evenements:
-        rafraichi(a_venir)(choix)
+        rafraichi(vue_evenements)(choix)
     with onglet_llm:
         vue_postgres()
     with onglet_comparer:

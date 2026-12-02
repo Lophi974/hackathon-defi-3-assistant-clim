@@ -94,80 +94,96 @@ def indicateurs(df, bilan):
     if bilan:
         ref = bilan.get("reference", {})
         budget = bilan["budget_confort"]
-        c = st.columns(6)
+        c = st.columns(4)
         c[0].metric("kWh", fmt(bilan["kwh"], decimales=2),
-                    delta="%s %% vs 18 °C" % fmt(-bilan.get("gain_kwh_pct", 0)), delta_color="inverse")
-        c[1].metric("Référence 18 °C", fmt(ref.get("kwh"), " kWh", 2))
-        c[2].metric("Minutes-personne d'inconfort", bilan["minutes_personne_inconfort"],
-                    delta="budget %d : %s" % (budget["limite_minutes_personne"], "OK" if budget["respecte"] else "DÉPASSÉ"),
+                    delta="%s %% vs 18 °C" % fmt(-bilan.get("gain_kwh_pct", 0)), delta_color="inverse",
+                    help="Référence 18 °C : %s" % fmt(ref.get("kwh"), " kWh", 2))
+        c[1].metric("Minutes-personne d'inconfort",
+                    "%d / %d" % (bilan["minutes_personne_inconfort"], budget["limite_minutes_personne"]),
+                    delta="budget OK" if budget["respecte"] else "budget DÉPASSÉ",
                     delta_color="normal" if budget["respecte"] else "inverse")
-        c[3].metric("Minutes d'inconfort", bilan["minutes_inconfort"],
+        ecart = None
+        if ref.get("minutes_inconfort") is not None:
+            ecart = "%+d min vs 18 °C" % (bilan["minutes_inconfort"] - ref["minutes_inconfort"])
+        c[2].metric("Minutes d'inconfort", bilan["minutes_inconfort"], delta=ecart, delta_color="inverse",
                     help="dont %d trop chaud, %d trop froid" % (bilan["minutes_trop_chaud"], bilan["minutes_trop_froid"]))
-        c[4].metric("Plaintes (sans effet)", "%d (%d)" % (bilan["plaintes"], bilan["plaintes_sans_effet"]))
-        c[5].metric("Hors limites client", "%d min" % bilan["minutes_hors_limites_client"])
+        c[3].metric("Plaintes sans effet", bilan["plaintes_sans_effet"],
+                    help="sur %d plaintes" % bilan["plaintes"])
     else:
-        c = st.columns(5)
+        c = st.columns(4)
         c[0].metric("Heure simulée", derniere["heure"])
         c[1].metric("Pièce (sonde)", fmt(derniere["t_piece"], " °C"))
-        c[2].metric("Consigne", fmt(derniere["consigne"], " °C") if derniere["marche"] else "clim arrêtée")
-        c[3].metric("Puissance", "%d W" % derniere["puissance_w"])
-        c[4].metric("kWh depuis minuit", fmt(derniere["kwh_cumules"], decimales=2))
+        c[2].metric("Clim", fmt(derniere["consigne"], " °C") if derniere["marche"] else "arrêtée")
+        c[3].metric("kWh depuis minuit", fmt(derniere["kwh_cumules"], decimales=2))
         st.caption("Simulation en cours : le bilan face à la référence s'affichera à la fin du run.")
 
 
+def periodes(df, masque):
+    """Les intervalles (début, fin) de temps où le masque est vrai, fin incluse (+1 minute)."""
+    bloc = (masque != masque.shift()).cumsum()
+    fins = df["t"] + pd.to_timedelta(1, unit="m")
+    return [(df.loc[g.index[0], "t"], fins.loc[g.index[-1]]) for _, g in masque[masque].groupby(bloc[masque])]
+
+
+def legende(fig, nom, couleur):
+    """Entrée de légende pour une zone de fond (les zones elles-mêmes n'apparaissent pas dans la légende)."""
+    fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=nom,
+                             marker=dict(symbol="square", size=12, color=couleur)))
+
+
 def courbes(df, verite):
-    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.04,
-                        row_heights=[0.55, 0.25, 0.2],
-                        subplot_titles=("Températures", "Clim", "Occupants"))
-    fig.add_hrect(y0=PLAGE_CONFORT[0], y1=PLAGE_CONFORT[1], row=1, col=1, line_width=0,
+    """Vue globale : une seule courbe. Température, consigne, confort, présence en fond, clim en bas."""
+    fig = go.Figure()
+    fig.add_hrect(y0=PLAGE_CONFORT[0], y1=PLAGE_CONFORT[1], line_width=0,
                   fillcolor="seagreen", opacity=0.12, annotation_text="confort", annotation_position="top left")
-    consigne = df["consigne"].where(df["marche"] == 1)
-    series = [
-        ("t_ext", "Extérieur", dict(color="#b0b0b0", dash="dot")),
-        ("t_piece", "Sonde pièce", dict(color="#1f77b4")),
-        ("t_reprise", "Sonde reprise", dict(color="#9467bd", width=1)),
-    ]
+
+    # Présence en fond gris : réelle à la fin du run, détectée pendant
+    presence = pd.to_numeric(df["presence_reelle" if verite else "occupants_detectes"], errors="coerce").fillna(0) > 0
+    for debut, fin in periodes(df, presence):
+        fig.add_vrect(x0=debut, x1=fin, fillcolor="gray", opacity=0.10, line_width=0, layer="below")
+    legende(fig, "Présence (réelle)" if verite else "Présence (détectée)", "rgba(128,128,128,0.35)")
+
+    # Clim en marche : fine bande bleue en bas du graphique
+    for debut, fin in periodes(df, df["marche"] == 1):
+        fig.add_vrect(x0=debut, x1=fin, y0=0, y1=0.03, fillcolor="#1f77b4", opacity=0.7, line_width=0)
+    legende(fig, "Clim en marche", "#1f77b4")
+
+    # Température : réelle + sonde en pointillé à la fin, sonde seule pendant le run
     if verite:
-        series.append(("t_reelle", "Réelle (vérité)", dict(color="#d62728", width=2)))
-    for colonne, nom, ligne in series:
-        fig.add_trace(go.Scatter(x=df["t"], y=df[colonne], name=nom, line=ligne), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df["t"], y=consigne, name="Consigne (clim en marche)",
-                             line=dict(color="#ff7f0e", shape="hv", width=2)), row=1, col=1)
+        principale = "t_reelle"
+        fig.add_trace(go.Scatter(x=df["t"], y=df["t_reelle"], name="Température réelle",
+                                 line=dict(color="#d62728", width=2)))
+        fig.add_trace(go.Scatter(x=df["t"], y=df["t_piece"], name="Sonde pièce",
+                                 line=dict(color="#1f77b4", width=1, dash="dot")))
+    else:
+        principale = "t_piece"
+        fig.add_trace(go.Scatter(x=df["t"], y=df["t_piece"], name="Sonde pièce",
+                                 line=dict(color="#1f77b4", width=2)))
+    fig.add_trace(go.Scatter(x=df["t"], y=df["consigne"].where(df["marche"] == 1), name="Consigne (clim en marche)",
+                             line=dict(color="#ff7f0e", shape="hv", width=2)))
 
-    fig.add_trace(go.Scatter(x=df["t"], y=df["puissance_w"], name="Puissance électrique (W)",
-                             fill="tozeroy", line=dict(color="#17becf", width=1)), row=2, col=1)
-    bloque = df[df["compresseur_bloque"] == 1]
-    if len(bloque):
-        fig.add_trace(go.Scatter(x=bloque["t"], y=[0] * len(bloque), mode="markers", name="Compresseur bloqué",
-                                 marker=dict(color="red", symbol="x", size=6)), row=2, col=1)
-
-    fig.add_trace(go.Scatter(x=df["t"], y=df["occupants_detectes"], name="Détectés",
-                             line=dict(color="#2ca02c", shape="hv")), row=3, col=1)
-    if verite:
-        fig.add_trace(go.Scatter(x=df["t"], y=df["presence_reelle"], name="Présents (vérité)",
-                                 line=dict(color="#8c564b", shape="hv", dash="dash")), row=3, col=1)
-
-    # Les messages, en repères verticaux sur les températures
+    # Les messages, en étoiles sur la courbe principale (dernière valeur connue si la sonde est muette)
     avec_message = df[df["messages"].fillna("").astype(str).str.len() > 2]
     if len(avec_message):
+        y = df[principale].ffill().loc[avec_message.index]
         fig.add_trace(go.Scatter(
-            x=avec_message["t"], y=avec_message["t_piece"], mode="markers", name="Message",
+            x=avec_message["t"], y=y, mode="markers", name="Message",
             marker=dict(symbol="star", size=10, color="gold", line=dict(color="black", width=1)),
             hovertext=[" / ".join("%s : %s" % (m["occupant"], m["texte"]) for m in json_ou_vide(v))
                        for v in avec_message["messages"]],
-            hoverinfo="text+x"), row=1, col=1)
+            hoverinfo="text+x"))
 
-    if verite and "evenements" in df:
-        evts = df[df["evenements"].fillna("").astype(str).str.len() > 2]
-        for nom, groupe in evts.groupby("evenements"):
-            fig.add_vrect(x0=groupe["t"].min(), x1=groupe["t"].max(), fillcolor="orange", opacity=0.08,
-                          line_width=0, annotation_text=", ".join(json_ou_vide(nom)), annotation_position="bottom left")
+    # Axe vertical calé sur les valeurs plausibles : une sonde à -40 °C ne doit pas écraser la courbe
+    valeurs = pd.concat([df[c] for c in ("t_piece", "t_reelle", "consigne") if c in df])
+    valeurs = valeurs[(valeurs >= 0) & (valeurs <= 50)]
+    bas = min(PLAGE_CONFORT[0], valeurs.min() if len(valeurs) else PLAGE_CONFORT[0]) - 1
+    haut = max(PLAGE_CONFORT[1], valeurs.max() if len(valeurs) else PLAGE_CONFORT[1]) + 1
+    fig.update_yaxes(title_text="°C", range=[bas, haut])
 
-    fig.update_layout(height=760, hovermode="x unified", margin=dict(t=40, b=20, l=10, r=10),
-                      legend=dict(orientation="h", y=-0.06))
-    fig.update_xaxes(tickformat="%H:%M")
-    fig.update_yaxes(title_text="°C", row=1, col=1)
-    fig.update_yaxes(title_text="W", row=2, col=1)
+    fig.update_layout(height=560, hovermode="x unified", margin=dict(t=20, b=20, l=10, r=10),
+                      legend=dict(orientation="h", y=-0.12))
+    # Axe des heures forcé : sinon Plotly le devine à partir des entrées de légende vides et le croit numérique
+    fig.update_xaxes(type="date", tickformat="%H:%M")
     st.plotly_chart(fig, width="stretch")
 
 
@@ -303,7 +319,7 @@ def vue_globale():
             courbes(df, verite)
         with droite:
             st.markdown("#### Conversation")
-            with st.container(height=740):
+            with st.container(height=560):
                 conversation(df)
     else:
         courbes(df, verite)

@@ -109,7 +109,7 @@ o.led=B(.05,.012,.05,0,.38,-.062,.38,{m:new THREE.MeshStandardMaterial({color:0x
 const cv=o.cv=document.createElement('canvas');cv.width=400;cv.height=210;o.tx=new THREE.CanvasTexture(cv);o.tx.encoding=THREE.sRGBEncoding;
 o.sp=new THREE.Sprite(new THREE.SpriteMaterial({map:o.tx,depthTest:false,transparent:true}));o.sp.scale.set(1.5,.79,1);o.sp.position.set(x,H-.62,z);o.sp.renderOrder=10;S.add(o.sp);
 g.traverse(c=>{c.userData.ac=id;PICK.push(c)});o.sp.userData.ac=id;PICK.push(o.sp)});
-const nm=v=>v==null?undefined:(v===''?undefined:(isFinite(+String(v).replace(',','.'))?+String(v).replace(',','.'):undefined));
+const nm=v=>v==null?undefined:(String(v).trim()===''?undefined:(isFinite(+String(v).replace(',','.'))?+String(v).replace(',','.'):undefined));
 const bl=v=>{if(v==null||v==='')return;const s=String(v).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');if(['on','1','true','marche','en marche','run','allume'].includes(s))return true;if(['off','0','false','arret','stop','eteint'].includes(s))return false};
 const nid=k=>{const m=String(k).match(/\d+/);return m?'CLIM '+m[0]:null};
 const fn=v=>(+v).toFixed(1).replace('.',',');

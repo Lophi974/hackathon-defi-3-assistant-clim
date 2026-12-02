@@ -1,0 +1,89 @@
+{
+  "id": "climDecision0001",
+  "name": "Assistant clim · journal des décisions",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "decision",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "post-/decision",
+      "name": "POST /decision",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "6f1c2a0e-4b7d-4c1e-9a51-7f3e2d1c0a02"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO decisions\n  (run_id, scenario, minute, heure, message_id, occupant, marche, consigne, ventilation, reponse, raison)\nVALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        "options": {
+          "queryReplacement": "={{ [ $json.body.run_id ?? null, $json.body.scenario ?? null, $json.body.minute ?? null, $json.body.heure ?? null, $json.body.message_id ?? null, $json.body.occupant ?? null, $json.body.marche ?? null, $json.body.consigne ?? null, $json.body.ventilation ?? null, $json.body.reponse ?? null, $json.body.raison ?? null ] }}"
+        }
+      },
+      "id": "enregistrer-dans-postgres",
+      "name": "Enregistrer dans Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        220,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "climPostgres0001",
+          "name": "Postgres clim"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true }) }}",
+        "options": {}
+      },
+      "id": "répondre",
+      "name": "Répondre",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "POST /decision": {
+      "main": [
+        [
+          {
+            "node": "Enregistrer dans Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enregistrer dans Postgres": {
+      "main": [
+        [
+          {
+            "node": "Répondre",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

@@ -1,0 +1,171 @@
+{
+  "id": "climIntention001",
+  "name": "Assistant clim · comprendre une phrase",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "intention",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "post-/intention",
+      "name": "POST /intention",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "6f1c2a0e-4b7d-4c1e-9a51-7f3e2d1c0a01"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Entrée : POST /webhook/intention\n// { texte, occupant?, message_id?, run_id?, scenario?, minute?, heure?, contexte?: {...} }\nconst corps = $json.body ?? {};\nconst texte = String(corps.texte ?? '').trim();\nconst contexte = corps.contexte ?? {};\nconst heure = corps.heure ?? contexte.heure ?? null;\n\nconst lignes = [];\nif (heure) lignes.push(`Il est ${heure}.`);\nif (contexte.t_piece != null) lignes.push(`Température mesurée dans la pièce : ${contexte.t_piece} °C.`);\nif (contexte.t_ext != null) lignes.push(`Dehors : ${contexte.t_ext} °C.`);\nif (contexte.consigne != null) lignes.push(`Consigne actuelle de la clim : ${contexte.consigne} °C (${contexte.marche ? 'en marche' : 'arrêtée'}).`);\nif (contexte.occupants_detectes != null) lignes.push(`Occupants détectés : ${contexte.occupants_detectes}.`);\nlignes.push('');\nlignes.push(`Phrase de « ${corps.occupant ?? 'inconnu'} » : « ${texte} »`);\n\nreturn [{ json: {\n  debut: Date.now(),\n  entree: {\n    texte,\n    occupant: corps.occupant ?? null,\n    message_id: corps.message_id ?? null,\n    run_id: corps.run_id ?? null,\n    scenario: corps.scenario ?? null,\n    minute: Number.isInteger(corps.minute) ? corps.minute : null,\n    heure,\n    contexte,\n  },\n  ollama: {\n    model: $env.OLLAMA_MODEL,\n    stream: false,\n    keep_alive: '30m',\n    format: {\"type\": \"object\", \"properties\": {\"type\": {\"type\": \"string\", \"enum\": [\"trop_chaud\", \"trop_froid\", \"consigne\", \"arret\", \"marche\", \"absence\", \"retour\", \"visiteurs\", \"question\", \"autre\"]}, \"intensite\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": 3}, \"consigne_demandee\": {\"type\": [\"number\", \"null\"]}, \"jusqu_a\": {\"type\": [\"string\", \"null\"]}, \"nb_personnes\": {\"type\": [\"integer\", \"null\"]}, \"concerne\": {\"type\": \"string\", \"enum\": [\"moi\", \"groupe\"]}, \"resume\": {\"type\": \"string\"}}, \"required\": [\"type\", \"intensite\", \"consigne_demandee\", \"jusqu_a\", \"nb_personnes\", \"concerne\", \"resume\"]},\n    options: { temperature: 0, seed: 42, num_ctx: 2048 },\n    messages: [\n      { role: 'system', content: \"Tu es le module de compréhension d'un assistant de climatisation de bureau.\\nOn te donne une phrase dite par une personne dans la pièce, et le contexte. Tu la traduis en intention structurée.\\nTu ne décides RIEN et tu ne refuses rien : tu décris fidèlement ce que la personne veut, même si c'est absurde.\\n\\nTypes d'intention :\\n- trop_chaud : la personne a chaud, étouffe, veut plus frais.\\n- trop_froid : la personne a froid, veut plus chaud.\\n- consigne : elle demande une température précise. Mets la valeur dans consigne_demandee, telle quelle (ex. « mets 10 degrés » -> 10).\\n- arret : elle demande d'éteindre la clim.\\n- marche : elle demande d'allumer la clim.\\n- absence : elle (ou le groupe) quitte la pièce. jusqu_a = heure de retour \\\"HH:MM\\\" si elle est dite ou déductible de l'heure actuelle, sinon null.\\n- retour : elle arrive ou revient dans la pièce.\\n- visiteurs : des personnes en plus vont arriver ou sont là. nb_personnes = combien en plus si dit, sinon null. jusqu_a si une heure de fin est dite.\\n- question : elle demande une information (température, ce que fait la clim, pourquoi...).\\n- autre : rien de tout ça.\\n\\nintensite : 0 = neutre, 1 = léger, 2 = net, 3 = très fort ou excessif.\\nconcerne : \\\"moi\\\" si seule la personne est concernée, \\\"groupe\\\" si elle parle pour plusieurs (« on », « nous », « l'équipe »).\\nresume : reformulation courte, en français, de ce que veut la personne.\" },\n      { role: 'user', content: lignes.join('\\n') },\n    ],\n  },\n}}];"
+      },
+      "id": "préparer-la-requête",
+      "name": "Préparer la requête",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OLLAMA_URL }}/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.ollama) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "ollama-/api/chat",
+      "name": "Ollama /api/chat",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Valide la sortie du LLM : le contrôleur reçoit toujours un objet complet et bien typé.\nconst prep = $('Préparer la requête').first().json;\nconst reponse = $json;\nconst TYPES = ['trop_chaud', 'trop_froid', 'consigne', 'arret', 'marche',\n               'absence', 'retour', 'visiteurs', 'question', 'autre'];\n\nlet brut = null;\nlet erreur = null;\nif (reponse.error) {\n  erreur = 'ollama : ' + (reponse.error.message ?? JSON.stringify(reponse.error));\n} else {\n  try { brut = JSON.parse(reponse.message?.content ?? ''); }\n  catch (e) { erreur = 'sortie du LLM illisible : ' + String(reponse.message?.content ?? '').slice(0, 200); }\n}\nbrut = brut ?? {};\n\nconst nombre = (v) => (typeof v === 'number' && Number.isFinite(v)) ? v : null;\nconst heureValide = (v) => (typeof v === 'string' && /^([01]?\\d|2[0-3])[:h]([0-5]\\d)$/.test(v.trim()))\n  ? v.trim().replace('h', ':').padStart(5, '0') : null;\n\nconst intention = {\n  type: TYPES.includes(brut.type) ? brut.type : 'autre',\n  intensite: Math.max(0, Math.min(3, Math.round(nombre(brut.intensite) ?? 1))),\n  consigne_demandee: nombre(brut.consigne_demandee),\n  jusqu_a: heureValide(brut.jusqu_a),\n  nb_personnes: Number.isInteger(brut.nb_personnes) ? brut.nb_personnes : null,\n  concerne: brut.concerne === 'groupe' ? 'groupe' : 'moi',\n  resume: typeof brut.resume === 'string' ? brut.resume.slice(0, 300) : '',\n};\n\nreturn [{ json: {\n  ...prep.entree,\n  intention,\n  modele: $env.OLLAMA_MODEL,\n  duree_ms: Date.now() - prep.debut,\n  erreur,\n}}];"
+      },
+      "id": "normaliser-lintention",
+      "name": "Normaliser l'intention",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO intentions\n  (run_id, scenario, minute, heure, message_id, occupant, texte, contexte, intention, modele, duree_ms, erreur)\nVALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11, $12)",
+        "options": {
+          "queryReplacement": "={{ [ $json.run_id, $json.scenario, $json.minute, $json.heure, $json.message_id, $json.occupant, $json.texte, JSON.stringify($json.contexte ?? {}), JSON.stringify($json.intention), $json.modele, $json.duree_ms, $json.erreur ] }}"
+        }
+      },
+      "id": "enregistrer-dans-postgres",
+      "name": "Enregistrer dans Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        880,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "climPostgres0001",
+          "name": "Postgres clim"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ intention: $('Normaliser l\\'intention').first().json.intention, duree_ms: $('Normaliser l\\'intention').first().json.duree_ms, erreur: $('Normaliser l\\'intention').first().json.erreur }) }}",
+        "options": {}
+      },
+      "id": "répondre",
+      "name": "Répondre",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "POST /intention": {
+      "main": [
+        [
+          {
+            "node": "Préparer la requête",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Préparer la requête": {
+      "main": [
+        [
+          {
+            "node": "Ollama /api/chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama /api/chat": {
+      "main": [
+        [
+          {
+            "node": "Normaliser l'intention",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normaliser l'intention": {
+      "main": [
+        [
+          {
+            "node": "Enregistrer dans Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enregistrer dans Postgres": {
+      "main": [
+        [
+          {
+            "node": "Répondre",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

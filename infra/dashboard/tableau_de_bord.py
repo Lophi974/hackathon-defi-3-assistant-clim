@@ -86,26 +86,67 @@ def fmt(valeur, unite="", decimales=1):
     return ("%.*f" % (decimales, valeur)).replace(".", ",") + unite
 
 
+def duree(minutes):
+    """480 -> « 8 h 00 », 45 -> « 45 min »."""
+    minutes = int(round(abs(minutes)))
+    return "%d min" % minutes if minutes < 60 else "%d h %02d" % divmod(minutes, 60)
+
+
+def ecart_reference(ecart, texte):
+    """Écart face à la clim à 18 °C, pour le delta d'un st.metric : (texte, couleur).
+
+    Le signe en tête du texte donne la flèche ; moins = mieux ici, d'où la couleur « inverse ».
+    """
+    if ecart == 0:
+        return "autant que la clim à 18 °C", "off"
+    return ("-" if ecart < 0 else "+") + texte + " face à la clim à 18 °C", "inverse"
+
+
 def indicateurs(df, bilan):
     derniere = df.iloc[-1]
     if bilan:
         ref = bilan.get("reference", {})
         budget = bilan["budget_confort"]
         c = st.columns(4)
-        c[0].metric("kWh", fmt(bilan["kwh"], decimales=2),
-                    delta="%s %% vs 18 °C" % fmt(-bilan.get("gain_kwh_pct", 0)), delta_color="inverse",
-                    help="Référence 18 °C : %s" % fmt(ref.get("kwh"), " kWh", 2))
-        c[1].metric("Minutes-personne d'inconfort",
-                    "%d / %d" % (bilan["minutes_personne_inconfort"], budget["limite_minutes_personne"]),
-                    delta="budget OK" if budget["respecte"] else "budget DÉPASSÉ",
-                    delta_color="normal" if budget["respecte"] else "inverse")
-        ecart = None
+
+        # Électricité : gain_kwh_pct = (référence - assistant) / référence, positif = économie
+        gain = bilan.get("gain_kwh_pct") or 0
+        delta, couleur = None, "off"
+        if ref.get("kwh") is not None:
+            ecart_kwh = round(bilan["kwh"] - ref["kwh"], 2)
+            delta, couleur = ecart_reference(ecart_kwh, "%s kWh (%s %% %s)" % (
+                fmt(abs(ecart_kwh), decimales=2), fmt(abs(gain), decimales=0), "d'économie" if gain > 0 else "de plus"))
+        c[0].metric("Électricité consommée", fmt(bilan["kwh"], " kWh", 2), delta=delta, delta_color=couleur,
+                    help="Clim réglée à 18 °C de 7 h à 19 h, sur la même journée : %s." % fmt(ref.get("kwh"), " kWh", 2))
+
+        # Budget de confort : minutes-personne d'inconfort face à la limite du jury
+        limite = budget["limite_minutes_personne"]
+        if budget["respecte"]:
+            delta, couleur = "respecté", "normal"
+        elif limite and bilan["minutes_personne_inconfort"] >= 2 * limite:
+            delta, couleur = "dépassé, %d fois la limite" % (bilan["minutes_personne_inconfort"] // limite), "inverse"
+        else:
+            delta, couleur = "dépassé de %d min" % (bilan["minutes_personne_inconfort"] - limite), "inverse"
+        c[1].metric("Budget de confort", "%d / %d min" % (bilan["minutes_personne_inconfort"], limite),
+                    delta=delta, delta_color=couleur,
+                    help="Chaque minute d'inconfort compte une fois par personne présente : "
+                         "10 min trop chaudes avec 3 personnes = 30. Le jury tolère %d au plus." % limite)
+
+        # Temps hors confort : minutes où quelqu'un est là et la pièce hors de 23-26 °C
+        delta, couleur = None, "off"
         if ref.get("minutes_inconfort") is not None:
-            ecart = "%+d min vs 18 °C" % (bilan["minutes_inconfort"] - ref["minutes_inconfort"])
-        c[2].metric("Minutes d'inconfort", bilan["minutes_inconfort"], delta=ecart, delta_color="inverse",
-                    help="dont %d trop chaud, %d trop froid" % (bilan["minutes_trop_chaud"], bilan["minutes_trop_froid"]))
-        c[3].metric("Plaintes sans effet", bilan["plaintes_sans_effet"],
-                    help="sur %d plaintes" % bilan["plaintes"])
+            ecart_min = bilan["minutes_inconfort"] - ref["minutes_inconfort"]
+            delta, couleur = ecart_reference(ecart_min, duree(ecart_min))
+        c[2].metric("Temps hors confort", duree(bilan["minutes_inconfort"]), delta=delta, delta_color=couleur,
+                    help="Temps où quelqu'un était présent et où la pièce était hors de %d-%d °C : "
+                         "%s trop chaud, %s trop froid." % (PLAGE_CONFORT[0], PLAGE_CONFORT[1],
+                                                            duree(bilan["minutes_trop_chaud"]),
+                                                            duree(bilan["minutes_trop_froid"])))
+
+        # Plaintes ignorées
+        c[3].metric("Plaintes ignorées",
+                    "%d sur %d" % (bilan["plaintes_sans_effet"], bilan["plaintes"]) if bilan["plaintes"] else "aucune plainte",
+                    help="Plaintes restées sans réponse de l'assistant et sans action dans le bon sens sous 15 minutes.")
     else:
         c = st.columns(4)
         c[0].metric("Heure simulée", derniere["heure"])

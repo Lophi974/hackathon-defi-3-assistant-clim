@@ -8,10 +8,10 @@ import streamlit as st
 from confort import vue_confort
 from tableau_de_bord import vue_tableau_de_bord
 
-st.set_page_config(page_title="COOL RUNNER", page_icon="❄️", layout="wide")
+st.set_page_config(page_title="COOL RUNNER", layout="wide")
 
 page = st.navigation([
-    st.Page(vue_tableau_de_bord, title="Tableau de bord", icon="📊", default=True),
-    st.Page(vue_confort, title="Confort", icon="🙂"),
+    st.Page(vue_tableau_de_bord, title="Tableau de bord", default=True),
+    st.Page(vue_confort, title="Confort"),
 ])
 page.run()

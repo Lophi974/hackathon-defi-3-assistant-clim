@@ -125,7 +125,7 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - ${RESULTATS_DIR:-../starter-pack/resultats}:/data/resultats:ro
-      - ./dashboard/app.py:/app/app.py:ro      # rechargé à chaud quand on modifie app.py
+      - ./dashboard:/app:ro      # tout le dossier, rechargé à chaud (un fichier seul ne suit pas les éditeurs qui le remplacent)
     ports:
       - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
     depends_on:

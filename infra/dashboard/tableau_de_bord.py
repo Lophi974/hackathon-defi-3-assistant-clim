@@ -119,7 +119,7 @@ def indicateurs(df, bilan):
         c[0].metric("Électricité consommée", fmt(bilan["kwh"], " kWh", 2), delta=delta, delta_color=couleur,
                     help="Clim réglée à 18 °C de 7 h à 19 h, sur la même journée : %s." % fmt(ref.get("kwh"), " kWh", 2))
 
-        # Budget de confort : minutes-personne d'inconfort face à la limite du jury
+        # Budget de confort : minutes-personne d'inconfort face à la limite du budget
         limite = budget["limite_minutes_personne"]
         if budget["respecte"]:
             delta, couleur = "respecté", "normal"
@@ -130,7 +130,7 @@ def indicateurs(df, bilan):
         c[1].metric("Budget de confort", "%d / %d min" % (bilan["minutes_personne_inconfort"], limite),
                     delta=delta, delta_color=couleur,
                     help="Chaque minute d'inconfort compte une fois par personne présente : "
-                         "10 min trop chaudes avec 3 personnes = 30. Le jury tolère %d au plus." % limite)
+                         "10 min trop chaudes avec 3 personnes = 30. La limite est de %d." % limite)
 
         # Temps hors confort : minutes où quelqu'un est là et la pièce hors de 23-26 °C
         delta, couleur = None, "off"
@@ -456,7 +456,7 @@ def confort(df, verite, bilan):
     st.dataframe(resume, width="stretch")
 
 
-# Noms lisibles des événements connus ; un nom inconnu (scénario du jury) s'affiche tel quel.
+# Noms lisibles des événements connus ; un nom inconnu (nouveau scénario) s'affiche tel quel.
 # « presence » et « absence » restent bruts tant que leur sens n'est pas confirmé.
 NOMS_EVENEMENTS = {
     "panne_sonde:figee": "Sonde figée",

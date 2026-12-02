@@ -266,6 +266,7 @@ with st.sidebar:
     choix = st.selectbox("Scénario", disponibles) if disponibles else None
     direct = st.toggle("Rafraîchir en direct", value=True)
     periode = st.slider("Toutes les (s)", 1, 10, 2, disabled=not direct)
+    voir_conversation = st.toggle("Afficher la conversation", value=True)
     st.caption("Résultats lus dans `%s`" % RESULTATS)
 
 
@@ -283,13 +284,16 @@ def journee():
     bilan = charger_bilan(dossier) if verite else None
     st.subheader("%s · %s" % (choix, "journée terminée" if bilan else "en cours, %s" % df.iloc[-1]["heure"]))
     indicateurs(df, bilan)
-    gauche, droite = st.columns([3, 1.3])
-    with gauche:
+    if voir_conversation:
+        gauche, droite = st.columns([3, 1.3])
+        with gauche:
+            courbes(df, verite)
+        with droite:
+            st.markdown("#### Conversation")
+            with st.container(height=740):
+                conversation(df)
+    else:
         courbes(df, verite)
-    with droite:
-        st.markdown("#### Conversation")
-        with st.container(height=740):
-            conversation(df)
 
 
 onglet_journee, onglet_llm, onglet_comparer = st.tabs(["Journée", "Assistant (n8n · Postgres)", "Comparer les scénarios"])
